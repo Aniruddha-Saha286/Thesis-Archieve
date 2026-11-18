@@ -226,7 +226,7 @@ export default function InstitutionLandscapeModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="landscape-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/60 dark:bg-black/80 backdrop-blur-xs overflow-y-auto animate-in fade-in duration-150"
+      className="motion-overlay fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 bg-black/60 dark:bg-black/80 backdrop-blur-xs overflow-y-auto animate-in fade-in duration-150"
     >
       <div
         className="bg-[#FAF9F5] dark:bg-[#1A1916] border border-[#1C1B18] dark:border-[#2C2A26] w-full max-w-4xl max-h-[92vh] flex flex-col rounded-sm shadow-2xl overflow-hidden my-auto text-[#1C1B18] dark:text-[#F0EDE6]"

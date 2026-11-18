@@ -131,7 +131,7 @@ export default function ComparisonMatrixModal({
 
 
   return (
-    <div className="fixed inset-0 z-50 bg-neutral-900/60 dark:bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+    <div className="motion-overlay fixed inset-0 z-50 bg-neutral-900/60 dark:bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
       <div className="bg-white dark:bg-[#1A1916] border border-[#D5D1C7] dark:border-[#2C2A26] rounded-sm w-full max-w-6xl p-6 shadow-2xl relative max-h-[92vh] flex flex-col">
         <div className="flex items-center justify-between pb-3 border-b border-[#E2DFD8] dark:border-[#2C2A26]">
           <div className="flex items-center gap-3">
@@ -483,7 +483,7 @@ export default function ComparisonMatrixModal({
 
         {/* In-App Delete Confirmation Modal */}
         {deleteConfirm && (
-          <div className="fixed inset-0 z-60 flex items-center justify-center p-4">
+          <div className="motion-overlay fixed inset-0 z-60 flex items-center justify-center p-4">
             <div className="absolute inset-0 bg-neutral-950/60 backdrop-blur-xs" onClick={() => setDeleteConfirm(null)} />
             <div className="relative bg-white dark:bg-[#1A1916] border border-[#D5D1C7] dark:border-[#2C2A26] rounded-sm p-5 max-w-sm w-full shadow-2xl z-10 font-mono-meta text-xs">
               <div className="flex items-center justify-between pb-2 border-b border-[#E2DFD8] dark:border-[#2C2A26] mb-3">

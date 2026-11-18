@@ -162,7 +162,7 @@ export default function Header({
 
                   {/* Profile Dropdown Panel */}
                   {showProfileMenu && (
-                    <div className="absolute right-0 top-full mt-1.5 w-60 max-w-[calc(100vw-1.5rem)] bg-white dark:bg-[#1C1A18] border border-[#D5D1C7] dark:border-[#383530] rounded-xl shadow-xl z-50 p-2 space-y-2 font-sans animate-fadeIn">
+                    <div className="absolute right-0 top-full mt-1.5 w-60 max-w-[calc(100vw-1.5rem)] bg-white dark:bg-[#1C1A18] border border-[#D5D1C7] dark:border-[#383530] rounded-xl shadow-xl z-50 p-2 space-y-2 font-sans motion-popover">
                       <div className="px-2 py-1.5 border-b border-[#F2EFE8] dark:border-[#2A2824]">
                         <div className="font-semibold text-xs text-[#1C1B18] dark:text-[#FAF9F5] truncate">
                           {user?.name || 'Signed in'}

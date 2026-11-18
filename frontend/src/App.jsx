@@ -48,6 +48,7 @@ import {
   RotateCcw,
   SlidersHorizontal,
 } from 'lucide-react';
+import { preferredScrollBehavior } from './utils/scrollBehavior';
 import lazyWithRetry from './utils/lazyWithRetry';
 
 const VerificationDrawer = lazyWithRetry(() => import('./components/VerificationDrawer'));
@@ -1112,7 +1113,7 @@ export default function App() {
           onChangeActiveTab={(tab) => {
             setActiveTab(tab);
             setMobileFilterOpen(false);
-            window.scrollTo({ top: 0, behavior: 'smooth' });
+            window.scrollTo({ top: 0, behavior: preferredScrollBehavior() });
           }}
           onOpenStudentManagement={() => setIsStudentManagementOpen(true)}
           pendingCount={pendingStudents.length}
@@ -1135,7 +1136,7 @@ export default function App() {
         )}
 
 
-        {visitedTools.has('radar') && <div hidden={activeTab !== 'radar'}><Suspense fallback={<PaperSkeletons />}><ResearchRadar
+        {visitedTools.has('radar') && <div className="workspace-view" hidden={activeTab !== 'radar'}><Suspense fallback={<PaperSkeletons />}><ResearchRadar
           active={activeTab === 'radar'}
           filters={radarFilters} onFiltersChange={setRadarFilters}
           onCheckIdea={(topic) => { setTopicSeed(topic); setActiveTab('topic'); }}
@@ -1150,7 +1151,7 @@ export default function App() {
           onSavedChange={fetchUserSavedCount} onOpenMembership={() => setIsMembershipOpen(true)} onOpenAlerts={() => setIsTopicAlertsOpen(true)}
         /></Suspense></div>}
         {visitedTools.has('library') && (
-          <div hidden={activeTab !== 'library'}>
+          <div className="workspace-view" hidden={activeTab !== 'library'}>
           <Suspense fallback={<PartLoading />}>
           <LibraryHub
             active={activeTab === 'library'}
@@ -1169,7 +1170,7 @@ export default function App() {
             }}
             onSwitchToDiscover={() => {
               setActiveTab('discover');
-              window.scrollTo({ top: 0, behavior: 'smooth' });
+              window.scrollTo({ top: 0, behavior: preferredScrollBehavior() });
             }}
           />
           </Suspense>
@@ -1178,7 +1179,7 @@ export default function App() {
 
         {/* Topic Check: is my thesis idea already done, and is it feasible? */}
         {visitedTools.has('topic') && (
-          <div hidden={activeTab !== 'topic'}><Suspense fallback={<PartLoading />}>
+          <div className="workspace-view" hidden={activeTab !== 'topic'}><Suspense fallback={<PartLoading />}>
           <TopicCheck
             initialTopic={topicSeed}
             comparisonIds={comparisonPapers.map((p) => p._id || p.id || p.paperId)}
@@ -1198,7 +1199,7 @@ export default function App() {
               setSearchQuery(query);
               setCurrentPage(1);
               setActiveTab('discover');
-              window.scrollTo({ top: 0, behavior: 'smooth' });
+              window.scrollTo({ top: 0, behavior: preferredScrollBehavior() });
             }}
           />
           </Suspense></div>
@@ -1206,7 +1207,7 @@ export default function App() {
 
         {/* 2. Open Science Datasets Discovery */}
         {activeTab === 'datasets' && (
-          <div className="dataset-workspace max-w-7xl mx-auto px-4 md:px-6 py-6 space-y-6">
+          <div className="workspace-view dataset-workspace max-w-7xl mx-auto px-4 md:px-6 py-6 space-y-6">
             {/* Datasets Search Header */}
             <div className="dataset-hero bg-white dark:bg-[#161513] border border-[#D5D1C7] dark:border-[#2C2A26] p-6 md:p-8 rounded-2xl space-y-5 transition-colors">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1411,7 +1412,7 @@ export default function App() {
                     disabled={datasetPage <= 1}
                     onClick={() => {
                       setDatasetPage((p) => Math.max(1, p - 1));
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                      window.scrollTo({ top: 0, behavior: preferredScrollBehavior() });
                     }}
                     className="bg-white dark:bg-[#201F1C] hover:bg-[#F2EFE8] dark:hover:bg-[#282622] border border-[#D5D1C7] dark:border-[#38352F] text-[#1C1B18] dark:text-[#F0EDE6] px-3 py-1.5 rounded-sm flex items-center gap-1 cursor-pointer disabled:opacity-40"
                   >
@@ -1423,7 +1424,7 @@ export default function App() {
                     disabled={!hasMoreDatasets}
                     onClick={() => {
                       setDatasetPage((p) => p + 1);
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                      window.scrollTo({ top: 0, behavior: preferredScrollBehavior() });
                     }}
                     className="bg-white dark:bg-[#201F1C] hover:bg-[#F2EFE8] dark:hover:bg-[#282622] border border-[#D5D1C7] dark:border-[#38352F] text-[#1C1B18] dark:text-[#F0EDE6] px-3 py-1.5 rounded-sm flex items-center gap-1 cursor-pointer disabled:opacity-40"
                   >
@@ -1438,7 +1439,7 @@ export default function App() {
 
         {/* 3. Discover Scholarly Works & Authors */}
         {(activeTab === 'discover' || activeTab === 'publications') && (
-          <div>
+          <div className="workspace-view">
             {/* Discover Hero & Prominent Search Bar */}
             <DiscoverSearchBar
               searchQuery={searchQuery}
@@ -1483,7 +1484,7 @@ export default function App() {
                 setTopicSeed(typed || searchQuery || '');
                 setActiveTab('topic');
                 setMobileFilterOpen(false);
-                window.scrollTo({ top: 0, behavior: 'smooth' });
+                window.scrollTo({ top: 0, behavior: preferredScrollBehavior() });
               }}
             />
 
@@ -1779,7 +1780,7 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   setMobileFilterOpen(false);
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                  window.scrollTo({ top: 0, behavior: preferredScrollBehavior() });
                 }}
                 className="w-full bg-[#1C1B18] dark:bg-amber-400 text-white dark:text-neutral-950 py-2.5 rounded-xl text-sm font-bold cursor-pointer shadow-2xs"
               >
@@ -2198,7 +2199,7 @@ export default function App() {
                       onClick={() => {
                         const prev = Math.max(1, currentPage - 1);
                         setCurrentPage(prev);
-                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                        window.scrollTo({ top: 0, behavior: preferredScrollBehavior() });
                       }}
                       className="bg-white dark:bg-[#1E1D1A] hover:bg-[#F2EFE8] dark:hover:bg-[#282622] border border-[#D5D1C7] dark:border-[#38352F] text-[#1C1B18] dark:text-[#F0EDE6] px-3 py-1.5 rounded-sm flex items-center gap-1 cursor-pointer disabled:opacity-40"
                     >
@@ -2212,7 +2213,7 @@ export default function App() {
                       onClick={() => {
                         const next = currentPage + 1;
                         setCurrentPage(next);
-                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                        window.scrollTo({ top: 0, behavior: preferredScrollBehavior() });
                       }}
                       className="bg-white dark:bg-[#1E1D1A] hover:bg-[#F2EFE8] dark:hover:bg-[#282622] border border-[#D5D1C7] dark:border-[#38352F] text-[#1C1B18] dark:text-[#F0EDE6] px-3 py-1.5 rounded-sm flex items-center gap-1 cursor-pointer disabled:opacity-40"
                     >

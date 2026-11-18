@@ -91,7 +91,7 @@ export default function FeedbackModal({ isOpen, onClose, pageContext = '' }) {
       role="dialog"
       aria-modal="true"
       aria-labelledby="feedback-title"
-      className="fixed inset-0 z-50 bg-neutral-950/70 dark:bg-black/80 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 overflow-y-auto"
+      className="motion-overlay fixed inset-0 z-50 bg-neutral-950/70 dark:bg-black/80 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 overflow-y-auto"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

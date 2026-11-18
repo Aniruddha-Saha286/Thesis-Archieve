@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { AlertCircle, ArrowRight, Search, Lightbulb, FileText, Bookmark } from 'lucide-react';
+import { preferredScrollBehavior } from '../utils/scrollBehavior';
 import { GoogleLogin } from '@react-oauth/google';
 
 export default function LoginView() {
@@ -15,7 +16,7 @@ export default function LoginView() {
     setSignInIntent(intent);
     signInHeadingRef.current?.focus({ preventScroll: true });
     document.getElementById('sign-in')?.scrollIntoView({
-      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+      behavior: preferredScrollBehavior(),
       block: 'start',
     });
   };

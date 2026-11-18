@@ -118,7 +118,7 @@ export default function EditorManagementModal({ isOpen, onClose, editor, onSucce
   };
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden flex items-center justify-center p-4">
+    <div className="motion-overlay fixed inset-0 z-50 overflow-hidden flex items-center justify-center p-4">
       <div className="absolute inset-0 bg-neutral-900/60 backdrop-blur-xs" onClick={onClose} />
 
       <div className="relative bg-white dark:bg-neutral-900 border border-[#D5D1C7] dark:border-neutral-800 rounded-sm shadow-2xl max-w-lg w-full max-h-[92vh] flex flex-col overflow-hidden z-10 font-mono-meta text-xs text-[#1C1B18] dark:text-neutral-100">
@@ -270,7 +270,7 @@ export default function EditorManagementModal({ isOpen, onClose, editor, onSucce
 
         {/* In-App Revoke Confirmation Modal */}
         {showRevokeConfirm && (
-          <div className="fixed inset-0 z-60 flex items-center justify-center p-4">
+          <div className="motion-overlay fixed inset-0 z-60 flex items-center justify-center p-4">
             <div className="absolute inset-0 bg-neutral-950/60 backdrop-blur-xs" onClick={() => setShowRevokeConfirm(false)} />
             <div className="relative bg-white dark:bg-neutral-900 border border-[#D5D1C7] dark:border-neutral-800 rounded-sm p-5 max-w-sm w-full shadow-2xl z-10 font-mono-meta text-xs">
               <div className="flex items-center justify-between pb-2 border-b border-[#E2DFD8] dark:border-neutral-800 mb-3">

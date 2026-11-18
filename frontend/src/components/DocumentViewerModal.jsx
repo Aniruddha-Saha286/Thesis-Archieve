@@ -42,7 +42,7 @@ export default function DocumentViewerModal({ isOpen, onClose, studentId, studen
   const isPdf = Boolean(documentUrl && (documentUrl.toLowerCase().includes('.pdf') || documentUrl.toLowerCase().includes('/raw/')));
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden flex items-center justify-center p-4">
+    <div className="motion-overlay fixed inset-0 z-50 overflow-hidden flex items-center justify-center p-4">
       <div
         className="absolute inset-0 bg-neutral-900/60 dark:bg-black/75 backdrop-blur-xs transition-opacity"
         onClick={onClose}

@@ -146,7 +146,7 @@ export default function StudentManagementModal({ isOpen, onClose, onRefreshStats
   const countBanned = students.filter((s) => s.status === 'banned').length;
 
   return (
-    <div className="fixed inset-0 z-50 bg-neutral-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+    <div className="motion-overlay fixed inset-0 z-50 bg-neutral-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
       <div className="bg-white dark:bg-neutral-900 border border-[#D5D1C7] dark:border-neutral-800 rounded-sm w-full max-w-4xl p-6 shadow-2xl relative max-h-[92vh] flex flex-col text-[#1C1B18] dark:text-neutral-100">
         
         <div className="flex items-center justify-between pb-3 border-b border-[#E2DFD8] dark:border-neutral-800">
@@ -404,7 +404,7 @@ export default function StudentManagementModal({ isOpen, onClose, onRefreshStats
 
       {/* In-App Confirmation Modal */}
       {confirmModal && (
-        <div className="fixed inset-0 z-60 overflow-hidden flex items-center justify-center p-4">
+        <div className="motion-overlay fixed inset-0 z-60 overflow-hidden flex items-center justify-center p-4">
           <div className="absolute inset-0 bg-neutral-950/60 backdrop-blur-xs" onClick={() => setConfirmModal(null)} />
           <div className="relative bg-white border border-[#D5D1C7] rounded-sm shadow-2xl max-w-md w-full p-6 z-10 font-mono-meta text-xs space-y-4">
             <div className="flex items-center justify-between pb-2 border-b border-[#E2DFD8]">
@@ -448,7 +448,7 @@ export default function StudentManagementModal({ isOpen, onClose, onRefreshStats
 
       {/* In-App Prompt Modal */}
       {promptModal && (
-        <div className="fixed inset-0 z-60 overflow-hidden flex items-center justify-center p-4">
+        <div className="motion-overlay fixed inset-0 z-60 overflow-hidden flex items-center justify-center p-4">
           <div className="absolute inset-0 bg-neutral-950/60 backdrop-blur-xs" onClick={() => setPromptModal(null)} />
           <div className="relative bg-white border border-[#D5D1C7] rounded-sm shadow-2xl max-w-md w-full p-6 z-10 font-mono-meta text-xs space-y-4">
             <div className="flex items-center justify-between pb-2 border-b border-[#E2DFD8]">

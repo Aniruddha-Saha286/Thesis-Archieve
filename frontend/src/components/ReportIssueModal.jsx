@@ -36,7 +36,7 @@ export default function ReportIssueModal({ thesis, onClose }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-neutral-900/60 dark:bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+    <div className="motion-overlay fixed inset-0 z-50 bg-neutral-900/60 dark:bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
       <div className="bg-white dark:bg-[#1A1916] border border-[#D5D1C7] dark:border-[#2C2A26] rounded-sm w-full max-w-md p-6 shadow-2xl relative">
         <button
           onClick={onClose}

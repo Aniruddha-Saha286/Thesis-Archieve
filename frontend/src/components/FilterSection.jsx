@@ -51,7 +51,7 @@ export default function FilterSection({
         </button>
       </div>
 
-      {open && <div className="px-3 pb-3 pt-0.5 space-y-3">{children}</div>}
+      {open && <div className="filter-section-body px-3 pb-3 pt-0.5 space-y-3">{children}</div>}
     </section>
   );
 }

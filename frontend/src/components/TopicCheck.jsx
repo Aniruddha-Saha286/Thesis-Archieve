@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { preferredScrollBehavior } from '../utils/scrollBehavior';
 import axios from 'axios';
 import {
   Lightbulb,
@@ -321,7 +322,7 @@ export default function TopicCheck({
   // Bring the result into view once it is ready (phones especially)
   useEffect(() => {
     if (report && resultRef.current && typeof resultRef.current.scrollIntoView === 'function' && window.innerWidth < 768) {
-      resultRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      resultRef.current.scrollIntoView({ behavior: preferredScrollBehavior(), block: 'start' });
     }
   }, [report]);
 

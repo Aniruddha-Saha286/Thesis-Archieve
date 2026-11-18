@@ -245,7 +245,7 @@ export default function MembershipModal({ isOpen, onClose }) {
     : 500;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 dark:bg-black/80 backdrop-blur-xs animate-in fade-in duration-200">
+    <div className="motion-overlay fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 dark:bg-black/80 backdrop-blur-xs animate-in fade-in duration-200">
       <div className="bg-[#FAF9F5] dark:bg-[#1A1916] border border-[#D5D1C7] dark:border-[#2C2A26] rounded-sm shadow-2xl w-full max-w-5xl max-h-[94vh] flex flex-col text-[#1C1B18] dark:text-[#F0EDE6] overflow-hidden">
         <div className="bg-[#1C1B18] dark:bg-[#141412] text-[#FAF9F5] px-6 py-4 flex items-center justify-between border-b border-neutral-800 dark:border-[#2C2A26]">
           <div className="flex items-center gap-3">
@@ -1362,7 +1362,7 @@ export default function MembershipModal({ isOpen, onClose }) {
 
       {/* Cancellation Confirmation Dialog */}
       {showCancelModal && (
-        <div className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs animate-in fade-in duration-150">
+        <div className="motion-overlay fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs animate-in fade-in duration-150">
           <div className="tta-light-panel bg-[#FAF9F5] dark:bg-[#1A1916] border border-[#D5D1C7] dark:border-[#2C2A26] rounded-sm shadow-2xl w-full max-w-lg p-5 sm:p-6 text-[#1C1B18] dark:text-[#F0EDE6] space-y-4">
             <div className="flex items-start justify-between">
               <div className="flex items-center gap-2.5">

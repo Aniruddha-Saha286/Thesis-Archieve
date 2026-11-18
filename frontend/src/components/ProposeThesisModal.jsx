@@ -157,7 +157,7 @@ export default function ProposeThesisModal({ isOpen, onClose, onCreated, onSucce
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-neutral-900/60 dark:bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+    <div className="motion-overlay fixed inset-0 z-50 bg-neutral-900/60 dark:bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
       <div className="bg-white dark:bg-[#1A1916] border border-[#D5D1C7] dark:border-[#2C2A26] rounded-sm w-full max-w-xl p-6 shadow-2xl relative max-h-[92vh] overflow-y-auto">
         <button
           type="button"

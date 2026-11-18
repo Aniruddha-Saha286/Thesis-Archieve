@@ -76,3 +76,28 @@ test('roadmap failure offers retry without implying a saved plan', async ({ page
   await expect(page.getByText('Saved in your account', { exact: true })).not.toBeVisible();
   await expect(page.getByRole('button', { name: 'Retry loading roadmap' })).toBeVisible();
 });
+
+test('navigation and dialogs honor a change in motion preference', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/?view=library');
+  const nav = page.getByRole('navigation', { name: 'Main navigation' }).filter({ visible: true });
+  const library = page.locator('.workspace-view').filter({ has: page.getByRole('heading', { name: 'Your research toolkit' }) });
+  const saved = page.getByRole('button', { name: 'Open saved papers', exact: true }).last();
+  const dialog = page.locator('.motion-overlay').filter({ has: page.getByRole('heading', { name: 'My Saved Thesis Papers' }) });
+
+  await expect(library).toHaveCSS('animation-name', 'view-arrive');
+  await saved.click();
+  await expect(dialog).toHaveCSS('animation-name', 'panel-arrive');
+  await dialog.getByRole('button', { name: /close/i }).first().click();
+  await expect(dialog).toHaveCount(0);
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await nav.getByRole('button', { name: 'Find papers', exact: true }).click();
+  await nav.getByRole('button', { name: /^Library/ }).click();
+  await expect(library).toBeVisible();
+  await expect(library).toHaveCSS('animation-name', 'none');
+  await saved.click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toHaveCSS('animation-name', 'none');
+});

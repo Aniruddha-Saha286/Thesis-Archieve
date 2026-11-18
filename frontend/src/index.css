@@ -2,8 +2,36 @@
 @import "tailwindcss";
 
 :where(button, a, input, select, textarea):focus-visible { outline: 2px solid #b47716; outline-offset: 3px; }
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes view-arrive {
+    from { opacity: .78; }
+    to { opacity: 1; }
+  }
+  @keyframes panel-arrive {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @keyframes settle-in {
+    from { opacity: .65; translate: 0 5px; }
+    to { opacity: 1; translate: 0 0; }
+  }
+
+  .workspace-view:not([hidden]) {
+    animation: view-arrive 220ms ease-out;
+  }
+  .welcome-page main > div,
+  .motion-popover,
+  .notification-panel,
+  .filter-section-body,
+  .search-launchpad details[open] .launchpad-body {
+    animation: settle-in 200ms cubic-bezier(.2, .7, .3, 1);
+  }
+  .motion-overlay {
+    animation: panel-arrive 160ms ease-out;
+  }
+  .research-header nav button {
+    transition: background-color 160ms ease-out, color 160ms ease-out;
+  }
 }
 
 /* Spacious research workspace. Keep decorative effects behind readable content. */

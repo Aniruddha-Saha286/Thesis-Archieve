@@ -111,7 +111,7 @@ export default function TopicAlertsModal({ isOpen, onClose, initialTopic = '' })
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-neutral-900/60 dark:bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+    <div className="motion-overlay fixed inset-0 z-50 bg-neutral-900/60 dark:bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
       <div role="dialog" aria-modal="true" aria-label="Topic alerts" className="topic-alert-dialog bg-white dark:bg-[#1A1916] border border-[#D5D1C7] dark:border-[#2C2A26] rounded-2xl w-full max-w-xl p-5 sm:p-6 shadow-2xl relative max-h-[90dvh] flex flex-col">
         <div className="flex items-center justify-between gap-3 shrink-0 pb-3 border-b border-[#E2DFD8] dark:border-[#2C2A26]">
           <div className="flex items-center gap-2 min-w-0">

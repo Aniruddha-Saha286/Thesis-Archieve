@@ -10,7 +10,7 @@ export default function VerificationDrawer({ isOpen, onClose, pendingStudents, o
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 overflow-hidden">
+    <div className="motion-overlay fixed inset-0 z-50 overflow-hidden">
       <div
         className="absolute inset-0 bg-neutral-900/50 backdrop-blur-xs transition-opacity"
         onClick={onClose}

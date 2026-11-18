@@ -29,7 +29,7 @@ export default function CoverageModal({ isOpen, onClose }) {
       role="dialog"
       aria-modal="true"
       aria-labelledby="coverage-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 dark:bg-black/80 backdrop-blur-xs overflow-y-auto"
+      className="motion-overlay fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 dark:bg-black/80 backdrop-blur-xs overflow-y-auto"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
