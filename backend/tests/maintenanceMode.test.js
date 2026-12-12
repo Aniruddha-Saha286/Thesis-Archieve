@@ -45,7 +45,7 @@ async function runMaintenanceModeTests() {
     const req = { baseUrl: '/api', path: '/theses', user: { role: 'student' } };
     const res = createMockResponse();
 
-    checkMaintenance(req, res, () => {
+    await checkMaintenance(req, res, () => {
       nextCalled = true;
     });
 
@@ -70,7 +70,7 @@ async function runMaintenanceModeTests() {
     const req = { baseUrl: '/api', path: '/theses', user: { role: 'student' } };
     const res = createMockResponse();
 
-    checkMaintenance(req, res, () => {
+    await checkMaintenance(req, res, () => {
       nextCalled = true;
     });
 
@@ -88,15 +88,15 @@ async function runMaintenanceModeTests() {
       '/api/auth/google',
       '/api/auth/google/config',
       '/api/auth/me',
-      '/api/auth/logout',
+      '/api/auth/login',
     ];
 
     for (const ep of exemptEndpoints) {
       let nextCalled = false;
-      const req = { baseUrl: '', path: ep, user: null };
+      const req = { baseUrl: '', path: ep, method: ep.endsWith('/google') || ep.endsWith('/login') ? 'POST' : 'GET', user: null };
       const res = createMockResponse();
 
-      checkMaintenance(req, res, () => {
+      await checkMaintenance(req, res, () => {
         nextCalled = true;
       });
 
@@ -115,7 +115,7 @@ async function runMaintenanceModeTests() {
     };
     const res = createMockResponse();
 
-    checkMaintenance(req, res, () => {
+    await checkMaintenance(req, res, () => {
       nextCalled = true;
     });
 
@@ -133,12 +133,13 @@ async function runMaintenanceModeTests() {
     };
     const res = createMockResponse();
 
-    checkMaintenance(req, res, () => {
+    await checkMaintenance(req, res, () => {
       nextCalled = true;
     });
 
-    assert.strictEqual(nextCalled, true, 'Admin routes pass through maintenance middleware to authorization layer');
-    console.log('  ✓ [PASS] Admin endpoints pass through maintenance middleware to trigger strict RBAC validation');
+    assert.strictEqual(nextCalled, false, 'Editor and staff paths cannot bypass the maintenance setting');
+    assert.strictEqual(res.statusCode, 503);
+    console.log('  ✓ [PASS] Editor requests are blocked even on admin URLs');
   }
 
   {
@@ -151,7 +152,7 @@ async function runMaintenanceModeTests() {
     const req = { baseUrl: '/api', path: '/theses', user: { role: 'student' } };
     const res = createMockResponse();
 
-    checkMaintenance(req, res, () => {
+    await checkMaintenance(req, res, () => {
       mockCheckQuota(req, res, () => {});
     });
 
@@ -196,8 +197,52 @@ async function runMaintenanceModeTests() {
     updatedBy: 'tester_cleanup',
   });
 
+  // Simulate a new API process serving requests before anyone has opened the status page.
+  const mongoose = require('mongoose');
+  const SystemSetting = require('../models/SystemSetting');
+  const ready = mongoose.connection.readyState;
+  const offline = process.env.OFFLINE_MODE;
+  const findOne = SystemSetting.findOne;
+  let stored = { enabled: true, message: 'Persisted maintenance break' };
+  try {
+    delete process.env.OFFLINE_MODE;
+    mongoose.connection.readyState = 1;
+    SystemSetting.findOne = () => ({
+      maxTimeMS() { return this; },
+      lean: async () => {
+        if (!stored) throw new Error('Database unavailable');
+        return { maintenance: stored };
+      },
+    });
+    const member = { role: 'student', status: 'approved' };
+    const request = async (method, path, user = member) => {
+      const result = createMockResponse();
+      await checkMaintenance({ method, path, user }, result, () => { result.passed = true; });
+      return result;
+    };
+    const blocked = await request('GET', '/api/thesis');
+    assert.equal(blocked.statusCode, 503);
+    assert.equal(blocked.body.message, stored.message);
+    assert.equal((await request('POST', '/api/auth/complete-profile')).statusCode, 503);
+    assert.equal((await request('GET', '/api/admin/students', { role: 'editor' })).statusCode, 503);
+    assert.equal((await request('GET', '/api/research/shared/token')).statusCode, 503);
+    const banned = { role: 'student', status: 'banned' };
+    assert.equal((await request('GET', '/api/thesis', banned)).statusCode, 403);
+    assert((await request('POST', '/api/feedback', banned)).passed);
+    assert((await request('GET', '/api/feedback/mine', banned)).passed);
+    assert.equal((await request('GET', '/api/feedback/admin', banned)).statusCode, 403);
+    stored = { enabled: false };
+    assert((await request('GET', '/api/thesis')).passed);
+    stored = null;
+    assert.equal((await request('GET', '/api/thesis')).body.code, 'STATUS_UNAVAILABLE');
+  } finally {
+    SystemSetting.findOne = findOne;
+    mongoose.connection.readyState = ready;
+    if (offline === undefined) delete process.env.OFFLINE_MODE; else process.env.OFFLINE_MODE = offline;
+  }
+
   console.log('\n===============================================================');
-  console.log('  ALL 8/8 MAINTENANCE MODE TESTS PASSED (100% OK)');
+  console.log('  MAINTENANCE MODE TESTS PASSED');
   console.log('===============================================================');
 }
 

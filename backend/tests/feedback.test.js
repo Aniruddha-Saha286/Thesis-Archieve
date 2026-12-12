@@ -761,22 +761,22 @@ async function runFeedbackTests() {
       assert.strictEqual(db.notifications.length, 0);
     });
 
-    await test('A banned account is refused with 403 on every endpoint', async () => {
+    await test('A suspended account can use its own support threads but cannot use staff routes', async () => {
       resetRecorders();
-      const id = String(newId());
-      const before = db.feedback.length;
-      for (const [method, url, body] of [
-        ['POST', '/', { message: 'Please unban me right now.' }],
-        ['GET', '/mine'],
-        ['PUT', `/${id}/seen`],
-        ['GET', '/admin'],
-        ['PUT', `/admin/${id}`, { status: 'closed' }],
-      ]) {
-        const res = await call(method, url, { as: people.bannedStudent, body });
-        assert.strictEqual(res.statusCode, 403, `${method} ${url}`);
-        assert.strictEqual(res.body.status, 'banned');
-      }
-      assert.strictEqual(db.feedback.length, before);
+      const other = seed(people.student);
+      const sent = await call('POST', '/', { as: people.bannedStudent, body: { message: 'Please review my suspension.', pageContext: 'discover' } });
+      assert.strictEqual(sent.statusCode, 201);
+      assert.strictEqual(sent.body.feedback.pageContext, 'account-suspension');
+      const id = sent.body.feedback._id;
+      const own = await call('GET', '/mine', { as: people.bannedStudent });
+      assert.strictEqual(own.statusCode, 200);
+      assert.deepStrictEqual(own.body.feedback.map(item => item._id), [id]);
+
+      assert.strictEqual((await call('POST', `/${id}/replies`, { as: people.bannedStudent, body: { message: 'Here are more details.' } })).statusCode, 201);
+      assert.strictEqual((await call('POST', `/${other._id}/replies`, { as: people.bannedStudent, body: { message: 'This is a separate account.' } })).statusCode, 404);
+      assert.strictEqual((await call('PUT', `/${other._id}/seen`, { as: people.bannedStudent })).statusCode, 404);
+      assert.strictEqual((await call('GET', '/admin', { as: people.bannedStudent })).statusCode, 403);
+      assert.strictEqual((await call('PUT', `/admin/${id}`, { as: people.bannedStudent, body: { status: 'closed' } })).statusCode, 403);
     });
 
     console.log('--- 5. POST / (send a message) ---');

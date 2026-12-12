@@ -57,6 +57,22 @@ describe('Research Radar', () => {
     render(<ResearchRadar />); await screen.findByText(paper.title); expect(screen.getByText(/coverage may be incomplete/)).toBeVisible();
     expect(screen.getByLabelText('Time window')).toHaveValue('all');
   });
+  it('explains an empty result and hands the same query to the broader catalogue', async () => {
+    axios.get.mockResolvedValue({ data: { records: [], sync: [], health: {
+      state: 'partial_failure', hasIndexedPapers: true, ingestionEnabled: false,
+    } } });
+    axios.post.mockResolvedValue({});
+    const search = vi.fn();
+    render(<ResearchRadar onSearchPapers={search} filters={{
+      range: 'all', mode: 'publication', venue: '', provider: '', year: '', query: 'compbench',
+    }} />);
+    await screen.findByText(/The Radar index has no matches for/);
+    expect(screen.queryByText(/Short publication windows require/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Search broader literature' }));
+    expect(search).toHaveBeenCalledWith({ query: 'compbench', venue: '', year: '' });
+    fireEvent.click(screen.getByRole('button', { name: 'Follow topic / venue' }));
+    await screen.findByText(/Topic alerts check OpenAlex/);
+  });
   it('follows immediate input and explains duplicate and quota failures', async () => {
     axios.post.mockRejectedValueOnce({ response: { status: 409 } }).mockRejectedValueOnce({ response: { status: 403, data: { code: 'FEATURE_LOCKED' } } });
     render(<ResearchRadar />); await screen.findByText(paper.title);

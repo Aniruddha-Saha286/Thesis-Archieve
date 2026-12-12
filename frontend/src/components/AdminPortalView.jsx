@@ -621,8 +621,8 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
     setConfirmModal({
       title: newEnabled ? 'Enable Platform Maintenance Mode' : 'Disable Maintenance Mode',
       message: newEnabled
-        ? 'Enabling maintenance mode will immediately lock scholarly search for students and public visitors (returning HTTP 503). Active sessions will receive a real-time push event. Only administrators retain access. Proceed?'
-        : 'Disabling maintenance mode will restore public access to federated scholarly search and datasets. Proceed?',
+        ? 'Maintenance will pause archive access for visitors, students, and editors. Administrators can still use Admin Desk. Sign-in and private support stay available. Proceed?'
+        : 'Disabling maintenance mode will restore archive access according to each account’s existing permissions. Proceed?',
       confirmText: newEnabled ? 'Enable Maintenance Mode' : 'Resume Public Operations',
       danger: newEnabled,
       onConfirm: async () => {
@@ -1896,13 +1896,13 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
             {/* Policy & Operational Invariants */}
             <div className="pt-4 border-t border-[#E2DFD8] dark:border-[#2C2A26] space-y-2 text-xs font-mono-meta text-[#737067] dark:text-[#9A968D]">
               <div className="font-bold text-[#1C1B18] dark:text-[#F0EDE6] uppercase tracking-wider text-[11px]">
-                Platform Maintenance Invariants:
+                Access during maintenance
               </div>
               <ul className="list-disc pl-5 space-y-1 text-[11px] leading-relaxed">
-                <li>Non-admin searches and dataset inquiries are rejected with <code>503 Service Unavailable</code> before any quota is consumed.</li>
-                <li>Exempt routes (<code>/api/system/status</code>, <code>/api/health</code>, <code>/api/auth/*</code>) remain active so administrators can log in.</li>
-                <li>Changes are persisted to MongoDB and broadcasted instantaneously over WebSocket to all open client sessions.</li>
-                <li>Admin operations within the management console are never interrupted.</li>
+                <li>Archive access pauses for visitors, students, and editors, including on refresh and through shared links.</li>
+                <li>Sign-in, account status, and private support stay available.</li>
+                <li>The setting is saved on the server. Open tabs receive updates automatically.</li>
+                <li>Administrators retain access to Admin Desk.</li>
               </ul>
             </div>
 

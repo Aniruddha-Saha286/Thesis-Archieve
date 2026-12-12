@@ -11,9 +11,6 @@ import PaperSkeletons from './components/PaperSkeletons';
 import { cacheOfflineLibrary, offlineLibrary } from './utils/offlineLibrary';
 import AdminDesk from './components/AdminDesk';
 import ThesisCard from './components/ThesisCard';
-import LoginView from './components/LoginView';
-import StudentRegistrationView from './components/StudentRegistrationView';
-import PendingView from './components/PendingView';
 import DiscoveryFiltersPanel from './components/DiscoveryFiltersPanel';
 import DiscoverSearchBar from './components/DiscoverSearchBar';
 import FilterSection from './components/FilterSection';
@@ -120,8 +117,8 @@ function safeSessionStorage() {
   }
 }
 
-export default function App() {
-  const { user, loading, isAuthenticated, needsRegistration, isApproved, isPending, isAdmin, isEditor, isStaff, hasPermission, logout } = useAuth();
+export default function App({ systemMaintenance }) {
+  const { user, isApproved, isAdmin, isEditor, isStaff, hasPermission } = useAuth();
   const { socket, isConnected, realtimeNotice, clearRealtimeNotice, showNotice } = useSocket();
 
   // Search & Filtering State
@@ -227,9 +224,7 @@ export default function App() {
   const [datasetPage, setDatasetPage] = useState(1);
   const [hasMoreDatasets, setHasMoreDatasets] = useState(false);
 
-  // System Status & Maintenance Mode State
-  const [systemMaintenance, setSystemMaintenance] = useState({ enabled: false, message: '' });
-  const [checkingMaintenance, setCheckingMaintenance] = useState(true);
+
 
   // Admin state & view mode
   const [adminPreviewStudentView, setAdminPreviewStudentView] = useState(false);
@@ -417,12 +412,7 @@ export default function App() {
       }
       if (requestId === currentRequestIdRef.current) {
         console.error('Error fetching theses:', err);
-        if (err.response?.data?.code === 'MAINTENANCE_MODE') {
-          setSystemMaintenance({
-            enabled: true,
-            message: err.response.data?.message || 'Scheduled platform maintenance is in progress.',
-          });
-        } else if (err.response?.data?.code === 'SEARCH_QUOTA_EXCEEDED') {
+        if (err.response?.data?.code === 'SEARCH_QUOTA_EXCEEDED') {
           setSearchQuotaError(err.response.data);
         } else {
           // Network drop, server error, rate limit... tell the user instead of silently showing stale results
@@ -484,14 +474,7 @@ export default function App() {
     } catch (err) {
       if (requestId !== datasetRequestIdRef.current) return;
       setHasMoreDatasets(false);
-      if (err.response?.data?.code === 'MAINTENANCE_MODE') {
-        setSystemMaintenance({
-          enabled: true,
-          message: err.response.data?.message || 'Scheduled platform maintenance is in progress.',
-        });
-      } else {
-        setDatasetError(err.response?.data?.message || 'Dataset sources could not be reached. Please try again.');
-      }
+      setDatasetError(err.response?.data?.message || 'Dataset sources could not be reached. Please try again.');
       console.error('Error fetching global datasets:', err);
     } finally {
       if (requestId === datasetRequestIdRef.current) {
@@ -533,19 +516,6 @@ export default function App() {
       setPendingStudents(res.data);
     } catch (err) {
       console.error('Error fetching pending students:', err);
-    }
-  };
-
-  const fetchSystemStatus = async () => {
-    try {
-      const res = await axios.get('/api/system/status');
-      if (res.data?.maintenance) {
-        setSystemMaintenance(res.data.maintenance);
-      }
-    } catch (err) {
-      // Fallback
-    } finally {
-      setCheckingMaintenance(false);
     }
   };
 
@@ -848,12 +818,6 @@ export default function App() {
       fetchMembershipStatus();
     };
 
-    const handleMaintenanceChanged = (status) => {
-      if (status) {
-        setSystemMaintenance(status);
-      }
-    };
-
     socket.on('thesis:created', handleThesisCreated);
     socket.on('thesis:updated', handleThesisUpdated);
     socket.on('thesis:pinned', handleThesisPinned);
@@ -862,7 +826,6 @@ export default function App() {
     socket.on('admin:student_profile_updated', handleAdminUpdate);
     socket.on('admin:student_updated', handleAdminUpdate);
     socket.on('membership:updated', handleMembershipUpdate);
-    socket.on('system:maintenance_changed', handleMaintenanceChanged);
 
     return () => {
       socket.off('thesis:created', handleThesisCreated);
@@ -873,13 +836,8 @@ export default function App() {
       socket.off('admin:student_profile_updated', handleAdminUpdate);
       socket.off('admin:student_updated', handleAdminUpdate);
       socket.off('membership:updated', handleMembershipUpdate);
-      socket.off('system:maintenance_changed', handleMaintenanceChanged);
     };
   }, [socket, isApproved, isAdmin, isEditor, hasPermission]);
-
-  useEffect(() => {
-    fetchSystemStatus();
-  }, []);
 
   const handleToggleCompare = (paper) => {
     const paperId = paper._id || paper.id || paper.paperId;
@@ -987,81 +945,6 @@ export default function App() {
       prev.map((t) => ((t._id || t.id) === pinnedId ? { ...t, isPinned } : t))
     );
   };
-
-  if (loading) {
-    return (
-      <div className="research-shell min-h-screen bg-[#FAF9F5] dark:bg-[#0E0D0C] text-[#1C1B18] dark:text-[#E8E6E1] flex items-center justify-center font-mono-meta text-xs transition-colors">
-        <div className="space-y-2 text-center">
-          <div className="w-8 h-8 rounded-sm bg-[#1C1B18] dark:bg-amber-400 text-[#FAF9F5] dark:text-neutral-950 flex items-center justify-center font-serif-title text-xl mx-auto animate-pulse">
-            §
-          </div>
-          <div>Loading…</div>
-        </div>
-      </div>
-    );
-  }
-
-  if (systemMaintenance.enabled && !isAdmin && !checkingMaintenance) {
-    return (
-      <div className="min-h-screen bg-[#FAF9F5] dark:bg-[#0E0D0C] text-[#1C1B18] dark:text-[#E8E6E1] flex flex-col justify-center items-center p-6">
-        <div className="max-w-md w-full text-center space-y-6">
-          <div className="w-16 h-16 rounded-full bg-amber-100 dark:bg-amber-950/60 border border-amber-300 dark:border-amber-700 flex items-center justify-center mx-auto text-amber-800 dark:text-amber-300 shadow-xs">
-            <AlertTriangle className="w-8 h-8" />
-          </div>
-          <div className="space-y-2">
-            <h1 className="text-2xl font-serif-title font-medium tracking-tight text-[#1C1B18] dark:text-[#F0EDE6]">
-              Back soon
-            </h1>
-            <p className="text-xs font-mono-meta text-[#737067] dark:text-[#9A968D] uppercase tracking-wider">
-              The Thesis Archive
-            </p>
-          </div>
-          <div className="p-4 bg-white dark:bg-[#161513] border border-[#D5D1C7] dark:border-[#2C2A26] rounded-sm text-xs text-[#524F47] dark:text-[#A8A49C] leading-relaxed font-light">
-            {systemMaintenance.message || 'The Thesis Archive is being updated. Searching is paused for a short time. Your saved papers and account are safe.'}
-          </div>
-          <div className="pt-2 flex flex-col sm:flex-row items-center justify-center gap-3">
-            <button
-              type="button"
-              onClick={fetchSystemStatus}
-              className="w-full sm:w-auto px-4 py-2 bg-[#1C1B18] hover:bg-black dark:bg-amber-400 dark:hover:bg-amber-300 text-white dark:text-neutral-950 text-xs font-mono-meta font-bold rounded-sm cursor-pointer shadow-2xs flex items-center justify-center gap-1.5"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              <span>Check again</span>
-            </button>
-            {!user ? (
-              <a
-                href="/api/auth/google"
-                className="w-full sm:w-auto px-4 py-2 bg-white dark:bg-[#1E1D1A] hover:bg-[#F2EFE8] dark:hover:bg-[#282622] border border-[#D5D1C7] dark:border-[#38352F] text-[#1C1B18] dark:text-[#F0EDE6] text-xs font-mono-meta rounded-sm cursor-pointer text-center"
-              >
-                Staff sign-in
-              </a>
-            ) : (
-              <button
-                type="button"
-                onClick={logout}
-                className="w-full sm:w-auto px-4 py-2 bg-white dark:bg-[#1E1D1A] hover:bg-[#F2EFE8] dark:hover:bg-[#282622] border border-[#D5D1C7] dark:border-[#38352F] text-[#1C1B18] dark:text-[#F0EDE6] text-xs font-mono-meta rounded-sm cursor-pointer"
-              >
-                Sign out
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // 2. Strict Access Gate: Without sign-in, user MUST NOT see anything except the login page!
-  if (!isAuthenticated) {
-    return <LoginView />;
-  }
-
-  if (needsRegistration) {
-    return <StudentRegistrationView />;
-  }
-
-  if (!isApproved) {
-    return <PendingView />;
-  }
 
   if (isStaff && !adminPreviewStudentView) {
     return (

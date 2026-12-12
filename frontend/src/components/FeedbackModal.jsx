@@ -17,14 +17,14 @@ export default function FeedbackModal({ isOpen, ...props }) {
   return isOpen ? <SupportInbox {...props} /> : null;
 }
 
-function SupportInbox({ onClose, pageContext = '', initialThreadId }) {
+function SupportInbox({ onClose, pageContext = '', initialThreadId, appeal = false }) {
   const dialog = useRef(null);
   const detailHeading = useRef(null);
   const newMessageButton = useRef(null);
   const { notificationTick } = useSocket();
   const [threads, setThreads] = useState([]);
   const [selection, setSelection] = useState(initialThreadId || '');
-  const [category, setCategory] = useState('question');
+  const [category, setCategory] = useState(appeal ? 'complaint' : 'question');
   const [drafts, setDrafts] = useState({});
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -137,12 +137,12 @@ function SupportInbox({ onClose, pageContext = '', initialThreadId }) {
               <div className="support-thread-title"><h3 ref={detailHeading} tabIndex={-1}>{CATEGORIES[selected.category] || 'Other'}</h3><span>{STATES[selected.status]}</span></div>
               <SupportTranscript item={selected} />
               {!canReply && <p className="support-hint">{selected.status === 'closed' ? 'This conversation is closed.' : 'This conversation has reached its reply limit.'} <button type="button" className="underline" onClick={() => choose('compose')}>Start a new message</button></p>}
-            </> : composing ? <h3 ref={detailHeading} tabIndex={-1}>How can we help?</h3> :
+            </> : composing ? <h3 ref={detailHeading} tabIndex={-1}>{appeal ? 'Request a suspension review' : 'How can we help?'}</h3> :
               <div className="support-empty"><MessageSquare size={30} aria-hidden="true" /><h3>Talk to the archive team</h3><p>Ask a question or open an earlier conversation to see your replies.</p>
                 <button type="button" className="support-primary" onClick={() => choose('compose')}><Plus size={16} /> New message</button></div>}
             {detail && !selected && !composing && <p role="status">{loading ? 'Loading conversation…' : 'This conversation is unavailable. Choose another conversation.'}</p>}
             {(composing || canReply) && <form className="support-form" onSubmit={send}>
-              {composing && <label>Topic <select value={category} onChange={event => setCategory(event.target.value)}>
+              {composing && !appeal && <label>Topic <select value={category} onChange={event => setCategory(event.target.value)}>
                 {Object.entries(CATEGORIES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select></label>}
               <label>{composing ? 'Your message' : 'Your reply'}<textarea rows={3} maxLength={MAX_MESSAGE_LENGTH} value={draft} onChange={event => setDrafts(current => ({ ...current, [selection]: event.target.value }))} /></label>

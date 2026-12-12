@@ -54,7 +54,12 @@ export default function ResearchRadar({ active = true, filters, onFiltersChange,
   const searchAll = () => onSearchPapers?.({ query: query.trim(), venue, year });
   const follow = async () => {
     setFollowing(true); setNotice('');
-    try { await axios.post('/api/user/alerts', { topic: query.trim() || VENUES.find(v => v.id === venue)?.label, venueId: venue }); setNotice('Follow saved. Notifications arrive when matching papers are indexed; source delays can affect updates.'); }
+    try {
+      await axios.post('/api/user/alerts', { topic: query.trim() || VENUES.find(v => v.id === venue)?.label, venueId: venue });
+      if (!venue) setNotice('Topic follow saved. Topic alerts check OpenAlex for newly indexed matches.');
+      else if (data.health?.ingestionEnabled === false) setNotice('Venue follow saved. Automatic Radar updates are paused, so venue alerts may be delayed.');
+      else setNotice('Venue follow saved. The feed checks for matches when new papers are indexed.');
+    }
     catch (err) { setNotice(err.response?.status === 409 ? 'You already follow this topic and venue.' : err.response?.status === 429 || ['QUOTA_EXCEEDED', 'FEATURE_LOCKED'].includes(err.response?.data?.code) ? 'Your topic-alert allowance is full. Manage follows or review your plan.' : err.response?.data?.message || 'Following could not be saved. Please try again.'); }
     finally { setFollowing(false); }
   };
@@ -84,10 +89,10 @@ export default function ResearchRadar({ active = true, filters, onFiltersChange,
     </section>
     {range === 'year' && mode === 'publication' && venue === 'iccv' && !year && new Date().getFullYear() % 2 === 0 && <p className="text-sm mb-4">ICCV has odd-year editions. The current publication year has no ICCV edition. <button type="button" className="underline" onClick={() => changeEdition(String(new Date().getFullYear() - 1))}>Browse the latest ICCV edition</button></p>}
     {(range !== 'all' || mode !== 'publication') && <div className="flex flex-wrap gap-2 mb-4 text-xs"><button type="button" className="underline" onClick={() => { changeRange('all'); setMode('publication'); }}>Clear {mode === 'activity' ? 'indexing activity' : 'publication'} period: {range === 'all' ? 'all dates' : range === 'year' ? 'this year' : range + ' days'}</button></div>}
-    <p className="text-xs text-[#737067] dark:text-[#B3AFA6] mb-4">{data.basis || 'Short publication windows require an exact publication date. Use activity to see recently indexed records.'}</p>
+    {data.basis && <p className="text-xs text-[#737067] dark:text-[#B3AFA6] mb-4">{data.basis}</p>}
     {notice && <p role="status" className="text-sm mb-4">{notice}</p>}
     {error && <div role="alert" className="rounded-xl border border-amber-400 p-4 mb-4 text-sm">{error}<button type="button" onClick={() => setRefresh(n => n + 1)} className="underline ml-3">Try again</button></div>}
-    <RadarAvailability data={{ ...data, empty: showEmpty }} mode={mode} query={query} onSearch={searchAll} onReset={reset} onAnnual={() => { changeRange('year'); setYear(''); setMode('publication'); }} onWiden={range !== 'all' || year ? () => { setRange('all'); setYear(''); } : undefined} onIdea={onCheckIdea} />
+    <RadarAvailability data={{ ...data, empty: showEmpty }} mode={mode} range={range} query={query} onSearch={searchAll} onReset={reset} onAnnual={() => { changeRange('year'); setYear(''); setMode('publication'); }} onWiden={range !== 'all' || year ? () => { setRange('all'); setYear(''); } : undefined} onIdea={onCheckIdea} />
     {(loading || stale) && data.records.length > 0 && !error && <p role="status" className="radar-refresh-note">Refreshing papers; previous results remain visible.</p>}
     <section aria-label="Research Radar papers" aria-busy={loading || (stale && !error)} className="space-y-4">
       {loading && !data.records.length && !showEmpty ? <PaperSkeletons /> : data.records.map(p => <article key={p.id}>

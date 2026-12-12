@@ -9,26 +9,17 @@ let cachedMaintenance = {
 };
 
 async function getMaintenanceStatus() {
-  if (process.env.OFFLINE_MODE === 'true' || mongoose.connection.readyState !== 1) {
+  if (process.env.OFFLINE_MODE === 'true' && process.env.NODE_ENV !== 'production') {
     return { ...cachedMaintenance };
   }
-  try {
-    const setting = await SystemSetting.findOne({ key: 'site_config' }).lean();
-    if (setting && setting.maintenance) {
-      cachedMaintenance = {
-        enabled: Boolean(setting.maintenance.enabled),
-        message:
-          setting.maintenance.message ||
-          'Sorry, maintenance is currently in progress. Please try again later.',
-        updatedAt: setting.maintenance.updatedAt || new Date(),
-        updatedBy: setting.maintenance.updatedBy || null,
-      };
-    } else {
-      cachedMaintenance.enabled = false;
-    }
-  } catch (err) {
-  }
-  return { ...cachedMaintenance };
+  if (mongoose.connection.readyState !== 1) throw new Error('System settings are unavailable.');
+  const setting = await SystemSetting.findOne({ key: 'site_config' }).maxTimeMS(3000).lean();
+  return {
+    enabled: setting?.maintenance?.enabled === true,
+    message: setting?.maintenance?.message || 'Sorry, maintenance is currently in progress. Please try again later.',
+    updatedAt: setting?.maintenance?.updatedAt || null,
+    updatedBy: setting?.maintenance?.updatedBy || null,
+  };
 }
 
 function getCachedMaintenanceStatus() {
@@ -40,7 +31,7 @@ async function setMaintenanceStatus({ enabled, message, updatedBy }) {
     (message && String(message).trim()) ||
     'Sorry, maintenance is currently in progress. Please try again later.';
 
-  if (process.env.OFFLINE_MODE === 'true' || mongoose.connection.readyState !== 1) {
+  if (process.env.OFFLINE_MODE === 'true' && process.env.NODE_ENV !== 'production') {
     cachedMaintenance = {
       enabled: Boolean(enabled),
       message: cleanMsg,
@@ -49,6 +40,7 @@ async function setMaintenanceStatus({ enabled, message, updatedBy }) {
     };
     return { ...cachedMaintenance };
   }
+  if (mongoose.connection.readyState !== 1) throw new Error('System settings are unavailable.');
 
   const doc = await SystemSetting.findOneAndUpdate(
     { key: 'site_config' },

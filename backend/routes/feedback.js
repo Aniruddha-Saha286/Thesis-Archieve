@@ -5,7 +5,7 @@ const rateLimit = require('express-rate-limit');
 const Feedback = require('../models/Feedback');
 const Notification = require('../models/Notification');
 const User = require('../models/User');
-const { authenticateToken } = require('../middleware/auth');
+const { identifyAccount } = require('../middleware/auth');
 const { requirePermission, PERMISSIONS } = require('../middleware/rbac');
 const { adminActionLimiter } = require('../middleware/rateLimit');
 const realtime = require('../socket');
@@ -22,7 +22,7 @@ const {
   parseFeedbackListQuery,
 } = require('../utils/feedbackFields');
 
-router.use(authenticateToken);
+router.use(identifyAccount);
 router.use((_req, res, next) => {
   res.setHeader('Cache-Control', 'private, no-store');
   next();
@@ -114,9 +114,9 @@ router.post('/', feedbackSubmitLimiter, async (req, res) => {
       user: req.user._id,
       userEmail: req.user.email || '',
       userName: req.user.name || '',
-      category: normalizeFeedbackCategory(body.category),
+      category: req.user.status === 'banned' ? 'complaint' : normalizeFeedbackCategory(body.category),
       message: cleaned.value,
-      pageContext: cleanPageContext(body.pageContext),
+      pageContext: req.user.status === 'banned' ? 'account-suspension' : cleanPageContext(body.pageContext),
       status: 'new',
     });
     await feedback.save();

@@ -929,6 +929,50 @@ async function runRbacAndGoogleAuthTests() {
     assert.throws(() => revokeEditor('ed_1', 'adm_1'), /Editor not found or account is not an editor/);
   });
 
+  await testAsync('Registration preserves verified identity details and guards concurrent account changes', async () => {
+    const express = require('express');
+    const jwt = require('jsonwebtoken');
+    const User = require('../models/User');
+    const secret = process.env.JWT_SECRET;
+    const find = User.findById;
+    const update = User.findOneAndUpdate;
+    const id = '123456789012345678901234';
+    let account = { _id: id, role: 'student', status: 'approved', name: 'Student', university: 'Example University', studentId: 'A123', degreeProgram: 'MSc' };
+    let persisted;
+    process.env.JWT_SECRET = 'local-profile-test-only';
+    User.findById = () => ({ select: async () => ({ ...account }) });
+    User.findOneAndUpdate = (filter, change) => ({ select: async () => {
+      assert.deepStrictEqual(filter, { _id: id, role: account.role, status: account.status });
+      persisted = change.$set;
+      return { ...account, ...persisted };
+    } });
+    const app = express();
+    app.use(express.json());
+    app.use(require('../routes/auth'));
+    const server = app.listen(0, '127.0.0.1');
+    try {
+      await new Promise(resolve => server.once('listening', resolve));
+      const request = values => fetch(`http://127.0.0.1:${server.address().port}/complete-profile`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${jwt.sign({ id }, process.env.JWT_SECRET)}` },
+        body: JSON.stringify(values),
+      });
+      assert.strictEqual((await request({ university: 'Another University' })).status, 409);
+      assert.strictEqual(persisted, undefined);
+      assert.strictEqual((await request({ researchDomain: 'Computer Vision' })).status, 200);
+      assert.deepStrictEqual(persisted, { researchDomain: 'Computer Vision', isProfileComplete: true });
+      account = { ...account, status: 'pending', studentId: '' };
+      assert.strictEqual((await request({ thesisGoal: 'A project' })).status, 400);
+      assert.strictEqual((await request({ studentId: 'A456', status: 'approved' })).status, 200);
+      assert.deepStrictEqual(persisted, { studentId: 'A456', isProfileComplete: true });
+    } finally {
+      await new Promise(resolve => server.close(resolve));
+      User.findById = find;
+      User.findOneAndUpdate = update;
+      if (secret === undefined) delete process.env.JWT_SECRET; else process.env.JWT_SECRET = secret;
+    }
+  });
+
   console.log('\n===============================================================');
   console.log(`  ALL ${passed}/${total} RBAC & GOOGLE AUTH TESTS PASSED (100% SUCCESS)`);
   console.log('===============================================================\n');

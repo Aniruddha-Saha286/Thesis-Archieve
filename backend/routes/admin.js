@@ -1703,9 +1703,10 @@ router.post('/memberships/grants/:id/revoke', requireAdmin, adminActionLimiter, 
 
 
 const { getMaintenanceStatus, setMaintenanceStatus } = require('../services/systemSettingService');
-const { getIO } = require('../socket');
+const { updateSocketMaintenance } = require('../socket');
 
 router.get('/system/maintenance', requireAdmin, async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   try {
     const status = await getMaintenanceStatus();
     return res.json(status);
@@ -1715,11 +1716,14 @@ router.get('/system/maintenance', requireAdmin, async (req, res) => {
   }
 });
 
-router.put('/system/maintenance', requireAdmin, async (req, res) => {
+router.put('/system/maintenance', requireAdmin, adminActionLimiter, async (req, res) => {
   try {
-    const { enabled, message } = req.body;
+    const { enabled, message } = req.body || {};
     if (typeof enabled !== 'boolean') {
       return res.status(400).json({ message: 'Field "enabled" (boolean) is required.' });
+    }
+    if (message != null && (typeof message !== 'string' || message.length > 1000)) {
+      return res.status(400).json({ message: 'Enter a maintenance notice of up to 1,000 characters.' });
     }
 
     const updated = await setMaintenanceStatus({
@@ -1728,6 +1732,7 @@ router.put('/system/maintenance', requireAdmin, async (req, res) => {
       updatedBy: req.user.email || String(req.user._id),
     });
 
+    updateSocketMaintenance(updated);
     await AuditEvent.create({
       actor: req.user._id,
       action: enabled ? 'system:maintenance_enabled' : 'system:maintenance_disabled',
@@ -1738,15 +1743,7 @@ router.put('/system/maintenance', requireAdmin, async (req, res) => {
         message: updated.message,
       },
       ipAddress: req.ip || '',
-    });
-
-    const io = getIO();
-    if (io) {
-      io.emit('system:maintenance_changed', {
-        enabled: updated.enabled,
-        message: updated.message,
-      });
-    }
+    }).catch(err => console.error('Could not record maintenance change:', err.message));
 
     return res.json({
       message: enabled

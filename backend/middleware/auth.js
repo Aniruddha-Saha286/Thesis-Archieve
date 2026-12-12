@@ -51,7 +51,7 @@ const authenticateToken = authenticateSession();
 // Suspended members may see their own account status, but cannot use protected features.
 const identifyAccount = authenticateSession(true);
 
-const optionalAuth = async (req, res, next) => {
+const optionalSession = (allowSuspended = false) => async (req, res, next) => {
   try {
     const authHeader = req.headers['authorization'];
     const token = authHeader && authHeader.split(' ')[1];
@@ -63,7 +63,7 @@ const optionalAuth = async (req, res, next) => {
     const secret = getJwtSecret();
     const decoded = jwt.verify(token, secret);
     const user = await User.findById(decoded.id).select('-password');
-    if (user && user.status !== 'banned') {
+    if (user && (allowSuspended || user.status !== 'banned')) {
       req.user = user;
     } else {
       req.user = null;
@@ -73,14 +73,12 @@ const optionalAuth = async (req, res, next) => {
   }
   next();
 };
+const optionalAuth = optionalSession();
+const identifyOptionalAccount = optionalSession(true);
 
 const requireApproved = (req, res, next) => {
   if (!req.user) {
     return res.status(401).json({ message: 'Authentication required.' });
-  }
-
-  if (req.user.role === 'admin' || req.user.role === 'editor') {
-    return next();
   }
 
   if (req.user.status === 'banned') {
@@ -91,7 +89,7 @@ const requireApproved = (req, res, next) => {
     });
   }
 
-  if (req.user.status === 'approved') {
+  if (req.user.status === 'approved' || req.user.role === 'admin' || req.user.role === 'editor') {
     return next();
   }
 
@@ -117,6 +115,7 @@ module.exports = {
   authenticateToken,
   identifyAccount,
   optionalAuth,
+  identifyOptionalAccount,
   requireApproved,
   requireAdmin,
   getJwtSecret,

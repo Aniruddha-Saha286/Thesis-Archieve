@@ -7,7 +7,7 @@ const User = require('../models/User');
 const AuditEvent = require('../models/AuditEvent');
 const Notification = require('../models/Notification');
 const { PresenceTracker, presence } = require('../services/presenceService');
-const { initSocket } = require('../socket');
+const { initSocket, emitToUser } = require('../socket');
 
 function event(socket, name) {
   return new Promise((resolve, reject) => {
@@ -32,13 +32,15 @@ async function runRealtimeControlsTests() {
   tracker.touch('tab3', member, true); now += 75001;
   assert.strictEqual(tracker.snapshot().connected, 0, 'Dead sessions expire');
 
-  const original = { findById: User.findById, findOne: User.findOne, audit: AuditEvent.create, secret: process.env.JWT_SECRET };
+  const original = { findById: User.findById, findOne: User.findOne, audit: AuditEvent.create, secret: process.env.JWT_SECRET, offline: process.env.OFFLINE_MODE };
   const admin = { _id: '100000000000000000000001', role: 'admin', status: 'approved', permissions: [], name: 'Test Admin' };
   const student = { _id: '100000000000000000000002', role: 'student', status: 'pending', name: 'Test Student', isProfileComplete: true, save: async () => {} };
   const other = { _id: '100000000000000000000003', role: 'student', status: 'approved', name: 'Other Student' };
-  const users = [admin, student, other];
+  const editor = { _id: '100000000000000000000004', role: 'editor', status: 'approved', permissions: ['students.view'], name: 'Test Editor' };
+  const users = [admin, student, other, editor];
   const audits = [];
   process.env.JWT_SECRET = 'realtime-controls-synthetic-secret';
+  process.env.OFFLINE_MODE = 'true';
   User.findById = id => ({ select: async () => users.find(user => user._id === String(id)) || null });
   User.findOne = async filter => users.find(user => user._id === String(filter._id) && user.role === filter.role);
   AuditEvent.create = async data => { audits.push(data); return data; };
@@ -67,6 +69,27 @@ async function runRealtimeControlsTests() {
     assert.strictEqual((await request('/api/admin/presence', { as: null })).status, 401);
     assert.strictEqual((await request('/api/admin/presence', { as: student })).status, 403);
     assert.strictEqual((await request('/api/admin/presence')).status, 200);
+    const editorSocket = await open(editor);
+    const connectedEditor = io.sockets.sockets.get(editorSocket.id);
+    assert(connectedEditor.rooms.has('perm:students.view'));
+    const maintenance = event(editorSocket, 'system:maintenance_changed');
+    assert.strictEqual((await request('/api/admin/system/maintenance', {
+      method: 'PUT', body: { enabled: true, message: 'Scheduled maintenance' },
+    })).status, 200);
+    assert.strictEqual((await maintenance).enabled, true);
+    assert(!connectedEditor.rooms.has('perm:students.view'));
+    assert(!connectedEditor.rooms.has('archive'));
+    assert(!connectedEditor.rooms.has(`account-feed:${editor._id}`));
+    assert(io.sockets.sockets.get(adminSocket.id).rooms.has('perm:students.view'));
+    const newEditor = await open(editor);
+    assert(!io.sockets.sockets.get(newEditor.id).rooms.has('perm:students.view'));
+    const reply = event(editorSocket, 'notification:new');
+    emitToUser(editor._id, 'notification:new', { type: 'feedback_reply', message: 'Support reply' });
+    assert.strictEqual((await reply).message, 'Support reply');
+    assert.strictEqual((await request('/api/admin/system/maintenance', {
+      method: 'PUT', body: { enabled: false },
+    })).status, 200);
+    assert(connectedEditor.rooms.has('perm:students.view'));
     const healthyLookup = User.findById;
     try {
       User.findById = () => ({ select: async () => { throw new Error('Database temporarily unavailable'); } });
@@ -111,6 +134,7 @@ async function runRealtimeControlsTests() {
     await new Promise(resolve => io.close(resolve));
     User.findById = original.findById; User.findOne = original.findOne; AuditEvent.create = original.audit;
     if (original.secret === undefined) delete process.env.JWT_SECRET; else process.env.JWT_SECRET = original.secret;
+    if (original.offline === undefined) delete process.env.OFFLINE_MODE; else process.env.OFFLINE_MODE = original.offline;
   }
   await testOnlineAlerts();
   console.log('Realtime controls: real socket delivery, ban/unban state, own-account status, permission isolation, CORS, presence expiry and online alert deduplication passed.');

@@ -2,8 +2,7 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import './index.css';
 import './archive-design.css';
-import App from './App.jsx';
-import SharedCollectionPage from './components/SharedCollectionPage';
+import SiteAccessGate from './components/SiteAccessGate';
 import InstallAppPrompt from './components/InstallAppPrompt';
 import ErrorBoundary from './components/ErrorBoundary';
 import NoticeToast from './components/NoticeToast';
@@ -22,7 +21,7 @@ createRoot(document.getElementById('root')).render(
         <GoogleOAuthProvider clientId={GOOGLE_CLIENT_ID}>
           <AuthProvider>
             <SocketProvider>
-              {new URLSearchParams(window.location.search).has("collection") ? <SharedCollectionPage token={new URLSearchParams(window.location.search).get("collection")} /> : <App />}
+              <SiteAccessGate />
               <NoticeToast />
               <InstallAppPrompt />
             </SocketProvider>

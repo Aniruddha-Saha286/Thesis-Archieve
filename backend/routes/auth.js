@@ -60,34 +60,31 @@ router.post('/google', authLimiter, async (req, res) => {
 
 router.post('/complete-profile', authenticateToken, async (req, res) => {
   try {
-    const {
-      university,
-      studentId,
-      degreeProgram,
-      researchDomain,
-      thesisGoal,
-      name,
-    } = req.body;
-
-    const user = await User.findById(req.user._id);
-    if (!user) {
-      return res.status(404).json({ message: 'User not found.' });
-    }
-
-    if (name && typeof name === 'string') user.name = name.trim();
-    if (university && typeof university === 'string') user.university = university.trim();
-    if (studentId && typeof studentId === 'string') user.studentId = studentId.trim();
-    if (degreeProgram && typeof degreeProgram === 'string') user.degreeProgram = degreeProgram.trim();
-    if (researchDomain && typeof researchDomain === 'string') user.researchDomain = researchDomain.trim();
-    if (thesisGoal && typeof thesisGoal === 'string') user.thesisGoal = thesisGoal.trim();
-
-    user.isProfileComplete = true;
-    if (user.role === 'student' && (!user.verifiedAt || !user.verifiedBy)) {
-      if (user.status !== 'banned') {
-        user.status = 'pending';
+    const account = req.user;
+    const identityFields = ['name', 'university', 'studentId', 'degreeProgram'];
+    const lengths = { name: 120, university: 200, studentId: 100, degreeProgram: 200, researchDomain: 200, thesisGoal: 2000 };
+    const updates = {};
+    for (const [field, max] of Object.entries(lengths)) {
+      if (!Object.hasOwn(req.body || {}, field)) continue;
+      const value = req.body[field];
+      if (typeof value !== 'string' || value.trim().length > max) {
+        return res.status(400).json({ message: 'Check the profile fields and shorten any long entries.' });
       }
+      if (value.trim() && value.trim() !== account[field]) updates[field] = value.trim();
     }
-    await user.save();
+    if (account.role === 'student' && account.status === 'approved' && identityFields.some(field => field in updates)) {
+      return res.status(409).json({ message: 'Contact the archive team to update verified student details.' });
+    }
+    if (account.role === 'student' && identityFields.some(field => !(updates[field] || account[field])?.trim())) {
+      return res.status(400).json({ message: 'Enter your name, university, student ID, and degree program.' });
+    }
+
+    const user = await User.findOneAndUpdate(
+      { _id: account._id, role: account.role, status: account.status },
+      { $set: { ...updates, isProfileComplete: true } },
+      { new: true, runValidators: true }
+    ).select('-password');
+    if (!user) return res.status(409).json({ message: 'Your account changed. Refresh and try again.' });
     emitStudentProfileUpdated(user);
 
     return res.json({

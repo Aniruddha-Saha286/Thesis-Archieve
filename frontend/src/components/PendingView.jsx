@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { lazy, Suspense, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
 import { useSocket } from '../context/SocketContext';
 import { LogOut, RefreshCw, AlertOctagon, Sun, Moon, MessageSquare } from 'lucide-react';
-import FeedbackModal from './FeedbackModal';
+
+const FeedbackModal = lazy(() => import('./FeedbackModal'));
 
 export default function PendingView() {
   const { user, logout, refreshUser } = useAuth();
@@ -87,8 +88,12 @@ export default function PendingView() {
               </div>
 
               <p className="text-[11px] text-[#737067] dark:text-neutral-400 leading-relaxed">
-                If you think this is a mistake, write to the site team by email and include your student ID.
+                If you think this was a mistake, you can ask the archive team to review the suspension. Replies will appear in your Support Inbox.
               </p>
+
+              <button type="button" className="archive-support-link px-3 py-2 text-sm" onClick={() => setIsFeedbackOpen(true)}>
+                <MessageSquare size={16} aria-hidden="true" /> Contact the archive team
+              </button>
 
               <div className="pt-2 border-t border-[#E2DFD8] dark:border-neutral-800 flex items-center justify-between">
                 <button
@@ -207,7 +212,10 @@ export default function PendingView() {
         Prepared and developed by CSE IMPOSTERS TEAM
       </footer>
 
-      <FeedbackModal isOpen={isFeedbackOpen} onClose={() => setIsFeedbackOpen(false)} pageContext="waiting-for-approval" />
+      {isFeedbackOpen && <Suspense fallback={null}>
+        <FeedbackModal isOpen onClose={() => setIsFeedbackOpen(false)}
+          pageContext={isBanned ? 'account-suspension' : 'waiting-for-approval'} appeal={isBanned} />
+      </Suspense>}
     </div>
   );
 }

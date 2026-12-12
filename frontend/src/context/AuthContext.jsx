@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
+import React, { createContext, useCallback, useContext, useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import { cacheOfflineSession, offlineSession, clearOfflineData } from '../utils/offlineLibrary';
 
@@ -30,7 +30,7 @@ export const AuthProvider = ({ children }) => {
     const request = ++accountRequest.current;
     const isCurrent = () => request === accountRequest.current && requestToken === localStorage.getItem('thesis_vault_token');
     try {
-      const res = await axios.get('/api/auth/me');
+      const res = await axios.get('/api/auth/me', { timeout: 8000 });
       if (!isCurrent()) return;
       setUser(res.data.user);
       if (res.data.user?.status !== 'approved') clearOfflineData(localStorage);
@@ -96,13 +96,13 @@ export const AuthProvider = ({ children }) => {
     return res.data;
   };
 
-  const updateUserStatus = (newStatus, extraFields = {}) => {
+  const updateUserStatus = useCallback((newStatus, extraFields = {}) => {
     // A live status change supersedes any account lookup already in flight.
     ++accountRequest.current;
     setLoading(false);
     if (newStatus !== 'approved') clearOfflineData(localStorage);
     setUser((prev) => (prev ? { ...prev, status: newStatus, ...extraFields } : prev));
-  };
+  }, []);
 
   const logout = () => {
     ++accountRequest.current;
@@ -117,13 +117,13 @@ export const AuthProvider = ({ children }) => {
     token,
     loading,
     isAuthenticated: !!user,
-    needsRegistration: !!user && !user.isProfileComplete && user.role === 'student',
-    isApproved: user?.role === 'admin' || user?.role === 'editor' || (user?.role === 'student' && user?.status === 'approved'),
-    isAdmin: user?.role === 'admin',
-    isEditor: user?.role === 'editor',
-    isStaff: user?.role === 'admin' || user?.role === 'editor',
+    needsRegistration: !!user && user.status !== 'banned' && !user.isProfileComplete && user.role === 'student',
+    isApproved: !!user && user.status !== 'banned' && (user.role === 'admin' || user.role === 'editor' || user.status === 'approved'),
+    isAdmin: user?.status !== 'banned' && user?.role === 'admin',
+    isEditor: user?.status !== 'banned' && user?.role === 'editor',
+    isStaff: user?.status !== 'banned' && (user?.role === 'admin' || user?.role === 'editor'),
     isPending: user?.role === 'student' && ['pending', 'banned', 'rejected'].includes(user?.status),
-    hasPermission: (perm) => user?.role === 'admin' || (user?.role === 'editor' && Array.isArray(user?.permissions) && user.permissions.includes(perm)),
+    hasPermission: (perm) => user?.status !== 'banned' && (user?.role === 'admin' || (user?.role === 'editor' && Array.isArray(user?.permissions) && user.permissions.includes(perm))),
     login,
     loginWithGoogle,
     logout,

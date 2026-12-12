@@ -4,26 +4,29 @@ const { getJwtSecret } = require('./middleware/auth');
 const User = require('./models/User');
 const { presence } = require('./services/presenceService');
 const { isAllowedOrigin } = require('./utils/allowedOrigins');
+const { getMaintenanceStatus } = require('./services/systemSettingService');
 
 let io = null;
+let maintenanceRestricted = true;
+let maintenanceRevision = 0;
+
+function hasArchiveAccess(user) {
+  if (user?.status === 'banned') return false;
+  return !maintenanceRestricted || user?.role === 'admin';
+}
 
 function assignSocketRooms(socket, user) {
-  if (!socket || !user) return;
   for (const room of socket.rooms) {
-    if (room.startsWith('user:') || room.startsWith('role:') || room.startsWith('perm:')) socket.leave(room);
+    if (room === 'archive' || /^(user|account-feed|role|perm):/.test(room)) socket.leave(room);
   }
-  socket.join(`user:${user.id}`);
-
-  socket.leave('role:admin');
-  socket.leave('role:editor');
-  socket.leave('perm:students.view');
-  socket.leave('perm:students.verify');
-  socket.leave('perm:students.suspend');
-  socket.leave('perm:documents.view');
-  socket.leave('perm:payments.view');
-  socket.leave('perm:payments.review');
-  socket.leave('perm:publications.moderate');
-  socket.leave('perm:reports.moderate');
+  if (user) socket.join(`user:${user.id}`);
+  if (!hasArchiveAccess(user)) {
+    presence.remove(socket.id);
+    return;
+  }
+  socket.join('archive');
+  if (!user) return;
+  socket.join(`account-feed:${user.id}`);
 
   if (user.role === 'admin' && user.status === 'approved') {
     socket.join('role:admin');
@@ -44,7 +47,29 @@ function assignSocketRooms(socket, user) {
   }
 }
 
+function updateSocketMaintenance(status) {
+  ++maintenanceRevision;
+  const restricted = !status || status.enabled;
+  if (maintenanceRestricted !== restricted) {
+    maintenanceRestricted = restricted;
+    if (io) {
+      for (const socket of io.sockets.sockets.values()) assignSocketRooms(socket, socket.user);
+    }
+  }
+  if (status) io?.emit('system:maintenance_changed', { enabled: status.enabled, message: status.message });
+}
+
+async function refreshSocketMaintenance() {
+  const revision = maintenanceRevision;
+  const status = await getMaintenanceStatus().catch(() => null);
+  if (revision === maintenanceRevision && maintenanceRestricted !== (!status || status.enabled)) {
+    updateSocketMaintenance(status);
+  }
+}
+
 function initSocket(httpServer) {
+  maintenanceRestricted = true;
+  ++maintenanceRevision;
   io = new Server(httpServer, {
     allowRequest: (req, callback) => callback(null, isAllowedOrigin(req.headers.origin)),
     cors: {
@@ -63,6 +88,7 @@ function initSocket(httpServer) {
 
   io.use(async (socket, next) => {
     try {
+      await refreshSocketMaintenance();
       const rawToken =
         socket.handshake.auth?.token ||
         socket.handshake.headers?.authorization?.replace(/^Bearer\s+/i, '');
@@ -99,19 +125,17 @@ function initSocket(httpServer) {
   });
 
   io.on('connection', (socket) => {
-    if (socket.user) {
-      assignSocketRooms(socket, socket.user);
-      presence.touch(socket.id, socket.user, false);
-    }
+    assignSocketRooms(socket, socket.user);
+    if (socket.user && hasArchiveAccess(socket.user)) presence.touch(socket.id, socket.user, false);
 
     socket.on('presence:heartbeat', (payload = {}) => {
       if (socket.user?.expiresAt <= Date.now()) { socket.disconnect(true); return; }
-      if (socket.user) presence.touch(socket.id, socket.user, payload?.active === true);
+      if (socket.user && hasArchiveAccess(socket.user)) presence.touch(socket.id, socket.user, payload?.active === true);
     });
 
     socket.on('presence:subscribe', () => {
       const u = socket.user;
-      if (u?.status === 'approved' && (u.role === 'admin' || (u.role === 'editor' && u.permissions.includes('students.view')))) {
+      if (u?.status === 'approved' && hasArchiveAccess(u) && (u.role === 'admin' || (u.role === 'editor' && u.permissions.includes('students.view')))) {
         socket.emit('admin:presence', presence.snapshot());
       }
     });
@@ -142,7 +166,7 @@ function initSocket(httpServer) {
         };
 
         assignSocketRooms(socket, socket.user);
-        presence.touch(socket.id, socket.user, false);
+        if (hasArchiveAccess(socket.user)) presence.touch(socket.id, socket.user, false);
 
         socket.emit('auth:authenticated', {
           userId: socket.user.id,
@@ -161,7 +185,9 @@ function initSocket(httpServer) {
     });
   });
 
-  const timer = setInterval(() => {
+  const timer = setInterval(async () => {
+    if (!io.sockets.sockets.size) return;
+    await refreshSocketMaintenance();
     for (const socket of io.sockets.sockets.values()) {
       if (socket.user?.expiresAt <= Date.now()) socket.disconnect(true);
     }
@@ -287,7 +313,7 @@ function emitThesisCreated(thesis) {
   io.to('role:admin').to('perm:publications.moderate').emit('admin:thesis_submitted', minimalAdminPayload);
 
   if (thesis.status === 'approved') {
-    io.emit('thesis:created', {
+    io.to('archive').emit('thesis:created', {
       id: String(thesis._id || thesis.id),
       title: thesis.title,
       author: thesis.author,
@@ -302,7 +328,7 @@ function emitThesisCreated(thesis) {
 function emitThesisUpdated(thesis) {
   if (!io) return;
   if (thesis.status !== 'approved' && !(thesis.status == null && thesis.isApproved === true)) return;
-  io.emit('thesis:updated', {
+  io.to('archive').emit('thesis:updated', {
     id: String(thesis._id || thesis.id),
     title: thesis.title,
     isPinned: thesis.isPinned,
@@ -312,17 +338,18 @@ function emitThesisUpdated(thesis) {
 
 function emitThesisDeleted(thesisId) {
   if (!io) return;
-  io.emit('thesis:deleted', { thesisId: String(thesisId) });
+  io.to('archive').emit('thesis:deleted', { thesisId: String(thesisId) });
 }
 
 function emitThesisPinned(thesisId, isPinned) {
   if (!io) return;
-  io.emit('thesis:pinned', { thesisId: String(thesisId), isPinned: Boolean(isPinned) });
+  io.to('archive').emit('thesis:pinned', { thesisId: String(thesisId), isPinned: Boolean(isPinned) });
 }
 
 function emitToUser(userId, event, payload) {
   if (!io || !userId) return;
-  io.to(`user:${String(userId)}`).emit(event, payload);
+  const accountEvent = event === 'auth:permissions_updated' || (event === 'notification:new' && payload?.type === 'feedback_reply');
+  io.to(`${accountEvent ? 'user' : 'account-feed'}:${String(userId)}`).emit(event, payload);
 }
 
 function emitToAdmins(event, payload) {
@@ -343,6 +370,7 @@ function emitToAdmins(event, payload) {
 module.exports = {
   initSocket,
   getIO,
+  updateSocketMaintenance,
   revokeUserSocketPrivileges,
   syncUserSocketRooms,
   emitStudentStatusChanged,

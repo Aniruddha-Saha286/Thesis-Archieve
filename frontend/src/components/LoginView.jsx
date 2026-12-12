@@ -6,7 +6,7 @@ import { preferredScrollBehavior } from '../utils/scrollBehavior';
 import { GoogleLogin } from '@react-oauth/google';
 import readingRoom from '../assets/archive-reading-room.webp';
 
-export default function LoginView() {
+export default function LoginView({ compact = false }) {
   const { loginWithGoogle } = useAuth();
   const { resolvedTheme, toggleTheme } = useTheme();
   const [error, setError] = useState('');
@@ -70,6 +70,38 @@ export default function LoginView() {
     setError('The Google sign-in window was closed before it finished. Please try again.');
   };
 
+  const signInForm = (
+    <section id="sign-in" className="archive-sign-in" aria-labelledby="archive-sign-in-heading">
+      <h2 id="archive-sign-in-heading" ref={signInHeadingRef} tabIndex={-1}>Sign in to start</h2>
+      <p>{compact ? 'Sign in for administrator access or account support.' : 'Continue with Google. New students add their university details for verification.'}</p>
+      {signInIntent && <p role="status" className="archive-intent">Sign in to {signInIntent.toLowerCase()}.</p>}
+      {error && (
+        <div role="alert" className="rounded-lg p-3 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-red-800 dark:text-red-300 text-sm flex items-start gap-2">
+          <AlertCircle size={16} className="shrink-0 mt-0.5" /> <span>{error}</span>
+        </div>
+      )}
+      {isGoogleConfigured ? (
+        <div className="archive-google">
+          <GoogleLogin
+            onSuccess={handleGoogleSuccess}
+            onError={handleGoogleError}
+            theme={resolvedTheme === 'dark' ? 'filled_black' : 'outline'}
+            size="large"
+            text="continue_with"
+            shape="rectangular"
+          />
+          {loading && <span role="status">Signing you in…</span>}
+        </div>
+      ) : (
+        <p role="status" className="rounded-lg p-3 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-300">
+          Google Sign-In is currently unavailable.
+        </p>
+      )}
+    </section>
+  );
+
+  if (compact) return signInForm;
+
   const tools = [
     { icon: Search, title: 'Find papers', description: 'Search theses, papers and open datasets.' },
     { icon: Lightbulb, title: 'Explore your topic', description: 'See how your question fits into existing research.' },
@@ -99,33 +131,7 @@ export default function LoginView() {
             <h1>Good research begins<br className="archive-headline-break" /> <em>with a question.</em></h1>
             <p className="archive-lede">Find papers and datasets, explore your ideas, and keep your thesis research together.</p>
 
-            <section id="sign-in" className="archive-sign-in" aria-labelledby="archive-sign-in-heading">
-              <h2 id="archive-sign-in-heading" ref={signInHeadingRef} tabIndex={-1}>Sign in to start</h2>
-              <p>Continue with Google. New students add their university details for verification.</p>
-              {signInIntent && <p role="status" className="archive-intent">Sign in to {signInIntent.toLowerCase()}.</p>}
-              {error && (
-                <div role="alert" className="rounded-lg p-3 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-red-800 dark:text-red-300 text-sm flex items-start gap-2">
-                  <AlertCircle size={16} className="shrink-0 mt-0.5" /> <span>{error}</span>
-                </div>
-              )}
-              {isGoogleConfigured ? (
-                <div className="archive-google">
-                  <GoogleLogin
-                    onSuccess={handleGoogleSuccess}
-                    onError={handleGoogleError}
-                    theme={resolvedTheme === 'dark' ? 'filled_black' : 'outline'}
-                    size="large"
-                    text="continue_with"
-                    shape="rectangular"
-                  />
-                  {loading && <span role="status">Signing you in…</span>}
-                </div>
-              ) : (
-                <p role="status" className="rounded-lg p-3 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-300">
-                  Google Sign-In is currently unavailable.
-                </p>
-              )}
-            </section>
+            {signInForm}
           </div>
           <div className="archive-picture" aria-hidden="true">
             <img src={readingRoom} alt="" width="1000" height="1250" fetchPriority="high" />

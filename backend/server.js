@@ -107,6 +107,7 @@ app.use(
     credentials: true,
   })
 );
+app.use('/api', (req, res, next) => req.path === '/health' ? next() : apiLimiter(req, res, next));
 app.use(express.json({ limit: '5mb' }));
 app.use(jsonCompression());
 app.use(express.urlencoded({ extended: true, limit: '5mb' }));
@@ -122,17 +123,14 @@ app.get('/api/health', (req, res) => {
   });
 });
 
-app.use('/api', apiLimiter);
-
 const systemRoutes = require('./routes/system');
-const { optionalAuth } = require('./middleware/auth');
+const { identifyOptionalAccount } = require('./middleware/auth');
 const { checkMaintenance } = require('./middleware/maintenanceMiddleware');
 
 app.use('/api/system', systemRoutes);
-app.use('/api/auth', authRoutes);
 
-app.use(optionalAuth);
-app.use(checkMaintenance);
+app.use('/api', identifyOptionalAccount, checkMaintenance);
+app.use('/api/auth', authRoutes);
 
 app.use('/api/admin', adminRoutes);
 app.use('/api/thesis', thesisRoutes);
