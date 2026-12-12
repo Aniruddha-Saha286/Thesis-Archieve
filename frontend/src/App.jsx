@@ -1066,7 +1066,7 @@ export default function App() {
 
   // 6. Authenticated & Approved: Renders the Full Scholarly Discovery Repository & Workspace
   return (
-    <div className="research-shell min-h-screen bg-[#FAF9F5] dark:bg-[#0E0D0C] text-[#1C1B18] dark:text-[#E8E6E1] flex flex-col justify-between transition-colors duration-150">
+    <div className="research-shell archive-workspace min-h-screen text-[#1C1B18] dark:text-[#E8E6E1] flex flex-col justify-between transition-colors duration-150">
       <div>
 
         {systemMaintenance.enabled && isAdmin && (

@@ -19,7 +19,6 @@
   .workspace-view:not([hidden]) {
     animation: view-arrive 220ms ease-out;
   }
-  .welcome-page main > div,
   .motion-popover,
   .notification-panel,
   .filter-section-body,
@@ -202,12 +201,6 @@ html { scrollbar-gutter: stable; }
 .library-tool-card h3 { font: 400 25px/1.2 'Instrument Serif', Georgia, serif; margin-bottom: 10px; }
 .library-tool-card > p { font-size: 12px; line-height: 1.7; color: var(--studio-muted); margin-bottom: 20px; flex: 1; }
 .library-tool-card > button { display: flex; align-items: center; justify-content: space-between; gap: 10px; border-top: 1px solid var(--studio-border); padding-top: 14px; min-height: 44px; font-size: 12px; font-weight: 600; color: var(--studio-accent); cursor: pointer; }
-.discovery-hero-intro { display: flex; gap: 40px; justify-content: space-between; align-items: center; }
-.discovery-journey { display: grid; gap: 16px; padding: 20px 28px; border-left: 1px solid #ffffff24; min-width: 265px; }
-.discovery-journey > div { display: flex; align-items: center; gap: 12px; }
-.discovery-journey span { font-size: 10px; color: #aec6a5; width: 18px; }
-.discovery-journey svg { color: #cfe4ba; }
-.discovery-journey strong { font-size: 12px; font-weight: 400; color: #dfe7dc; }
 .search-launchpad-shell { border: 1px solid #dce4d5; border-radius: 16px; background: #f4f7f0; color: #284230; }
 .dark .search-launchpad-shell { border-color: #344333; background: #1d271d; color: #dce8d2; }
 .search-launchpad summary { display: flex; align-items: center; gap: 14px; padding: 18px 22px; cursor: pointer; list-style: none; }
@@ -230,7 +223,7 @@ html { scrollbar-gutter: stable; }
 .angle-query { font-size: 11px; display: block; border-top: 1px solid #aabca340; padding-top: 12px; overflow-wrap: anywhere; }
 .launchpad-disclaimer { font-size: 11px; line-height: 1.6; opacity: .7; margin-top: 16px; }
 @media (hover:hover) { .workspace-button:not(:disabled):hover, .library-tool-card:hover { transform: translateY(-2px); } .library-tool-card:hover { border-color: var(--studio-accent); } }
-@media (max-width: 1023px) { .research-workspace { grid-template-columns: minmax(0, 1fr); } .workspace-side { position: static; grid-template-columns: repeat(2, minmax(0, 1fr)); } .discovery-journey { display: none; } .library-tool-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 1023px) { .research-workspace { grid-template-columns: minmax(0, 1fr); } .workspace-side { position: static; grid-template-columns: repeat(2, minmax(0, 1fr)); } .library-tool-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 639px) {
   .library-welcome { grid-template-columns: minmax(0, 1fr); gap: 24px; border-radius: 20px; padding: 24px; }
   .library-welcome-aside { border-left: 0; border-top: 1px solid #cfdbc5; padding: 20px 0 0; }
@@ -261,13 +254,6 @@ html { scrollbar-gutter: stable; }
 }
 .topic-workspace section { border-radius: 16px; }
 .topic-workspace :is(h2, h3)[id] { scroll-margin-top: 140px; }
-.welcome-page {
-  background-image: radial-gradient(ellipse at 8% 20%, #d7e8df80, transparent 55%),
-    radial-gradient(ellipse at 90% 90%, #f2e5c480, transparent 55%);
-}
-.welcome-page h1 { color: #254b40; }
-.dark .welcome-page h1 { color: #c4e1d1; }
-.welcome-page #sign-in > div { box-shadow: 0 16px 48px #1c1b180a; border-top: 4px solid #427967; }
 @media (max-width: 639px) {
   .research-header nav { gap: 0; }
   .research-header nav button { padding-inline: 8px; font-size: 12px; }

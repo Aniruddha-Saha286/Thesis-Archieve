@@ -11,6 +11,7 @@ const { handlers, socket } = vi.hoisted(() => {
 vi.mock('axios', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() } }));
 vi.mock('../src/context/SocketContext', () => ({ useSocket: () => ({ socket, isConnected: true, notificationTick: 0 }) }));
 vi.mock('../src/context/AuthContext', () => ({ useAuth: () => ({ loginWithGoogle: vi.fn() }) }));
+vi.mock('../src/context/ThemeContext', () => ({ useTheme: () => ({ resolvedTheme: 'light', toggleTheme: vi.fn() }) }));
 vi.mock('@react-oauth/google', () => ({ GoogleLogin: () => <button>Google sign-in test control</button> }));
 beforeEach(() => { vi.clearAllMocks(); vi.unstubAllEnvs(); });
 

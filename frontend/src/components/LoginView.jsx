@@ -1,11 +1,14 @@
 import React, { useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { AlertCircle, ArrowRight, Search, Lightbulb, FileText, Bookmark } from 'lucide-react';
+import { useTheme } from '../context/ThemeContext';
+import { AlertCircle, ArrowUpRight, BookOpen, Search, Lightbulb, FileText, Bookmark, Moon, Sun } from 'lucide-react';
 import { preferredScrollBehavior } from '../utils/scrollBehavior';
 import { GoogleLogin } from '@react-oauth/google';
+import readingRoom from '../assets/archive-reading-room.webp';
 
 export default function LoginView() {
   const { loginWithGoogle } = useAuth();
+  const { resolvedTheme, toggleTheme } = useTheme();
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [signInIntent, setSignInIntent] = useState('');
@@ -13,7 +16,7 @@ export default function LoginView() {
 
   const goToSignIn = (event, intent) => {
     event.preventDefault();
-    setSignInIntent(intent);
+    setSignInIntent(intent || '');
     signInHeadingRef.current?.focus({ preventScroll: true });
     document.getElementById('sign-in')?.scrollIntoView({
       behavior: preferredScrollBehavior(),
@@ -67,175 +70,82 @@ export default function LoginView() {
     setError('The Google sign-in window was closed before it finished. Please try again.');
   };
 
-  const jobs = [
-    {
-      icon: Search,
-      title: 'Find papers',
-      text: 'Search university theses and research papers together, then narrow down what matters.',
-    },
-    {
-      icon: Lightbulb,
-      title: 'Explore your topic',
-      text: 'See who has already done it, which supervisors work on it, and whether data exists for it.',
-    },
-    {
-      icon: FileText,
-      title: 'Understand each paper faster',
-      text: 'Explore methodology, limitations and future work with supporting excerpts. AI analysis is available when enabled.',
-    },
-    {
-      icon: Bookmark,
-      title: 'Build your reading list',
-      text: 'Keep a reading list, copy citations in APA, BibTeX or RIS, and compare up to five papers side by side.',
-    },
+  const tools = [
+    { icon: Search, title: 'Find papers', description: 'Search theses, papers and open datasets.' },
+    { icon: Lightbulb, title: 'Explore your topic', description: 'See how your question fits into existing research.' },
+    { icon: FileText, title: 'Read with purpose', description: 'Explore methods, findings and research gaps.' },
+    { icon: Bookmark, title: 'Build a reading list', description: 'Save, compare and cite the papers that matter.' },
   ];
 
   return (
-    <div className="research-shell welcome-page min-h-screen bg-[#FAF9F5] dark:bg-[#141412] text-[#1C1B18] dark:text-[#F0EDE6] flex flex-col">
-      <header className="max-w-6xl mx-auto w-full flex items-center justify-between px-5 sm:px-6 py-4 border-b border-[#E2DFD8] dark:border-[#2C2A26]">
-        <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-2xl bg-[#1C1B18] dark:bg-[#F0EDE6] text-[#FAF9F5] dark:text-[#141412] flex items-center justify-center font-serif-title text-xl font-normal">
-            T
-          </div>
-          <span className="font-serif-title text-xl tracking-tight text-[#1C1B18] dark:text-[#F0EDE6] leading-none">
-            The Thesis Archive
-          </span>
+    <div className="welcome-page">
+      <header className="archive-masthead archive-width">
+        <div className="archive-wordmark">
+          <span className="archive-mark"><BookOpen size={19} aria-hidden="true" /></span>
+          <span>The Thesis Archive</span>
         </div>
-        <a href="#sign-in" className="lg:hidden text-sm font-semibold underline underline-offset-4">
-          Sign in
-        </a>
+        <div className="archive-header-actions">
+          <button type="button" className="archive-theme-button" onClick={toggleTheme}
+            aria-label={resolvedTheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}>
+            {resolvedTheme === 'dark' ? <Sun size={17} aria-hidden="true" /> : <Moon size={17} aria-hidden="true" />}
+          </button>
+          <a href="#sign-in" onClick={goToSignIn}>Sign in <ArrowUpRight size={15} aria-hidden="true" /></a>
+        </div>
       </header>
+      <main className="archive-width">
+        <div className="archive-hero">
+          <div className="archive-intro">
+            <p className="archive-eyebrow">A workspace for thesis students</p>
+            <h1>Good research begins<br className="archive-headline-break" /> <em>with a question.</em></h1>
+            <p className="archive-lede">Find papers and datasets, explore your ideas, and keep your thesis research together.</p>
 
-      <main className="max-w-6xl mx-auto w-full px-5 sm:px-6 py-8 lg:py-12 grid grid-cols-1 lg:grid-cols-5 gap-8 lg:gap-12 flex-1 items-start">
-        {/* What the site does for a student */}
-        <div className="lg:col-span-3 space-y-7">
-          <div className="space-y-3">
-            <p className="text-xs font-mono-meta uppercase tracking-wider text-amber-800 dark:text-amber-400 font-bold">
-              For thesis students
-            </p>
-            <h1 className="text-3xl sm:text-4xl lg:text-6xl font-serif-title font-normal tracking-tight leading-[1.12]">
-              Your thesis starts with a spark. Find yours.
-            </h1>
-            <p className="text-base text-[#524F47] dark:text-[#B0ACA2] max-w-xl leading-relaxed">
-              Turn a curious question into a research direction. Discover papers, explore datasets and keep your best ideas in one place.
-            </p>
-          </div>
-
-          <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-5">
-            {jobs.map((job) => (
-              <li key={job.title}>
-                <a href="#sign-in" onClick={(event) => goToSignIn(event, job.title)}
-                  className="group flex h-full items-start gap-3 bg-white/70 dark:bg-[#1A1916] border border-[#E2DFD8] dark:border-[#2C2A26] hover:border-emerald-600 dark:hover:border-emerald-400 rounded-2xl p-4 transition-colors">
-                <span className="mt-0.5 w-8 h-8 shrink-0 rounded-2xl bg-[#1C1B18] dark:bg-[#2C2A26] text-amber-300 flex items-center justify-center">
-                  <job.icon className="w-4 h-4" />
-                </span>
-                <span>
-                  <span className="block text-sm font-semibold text-[#1C1B18] dark:text-[#F0EDE6]">{job.title}</span>
-                  <span className="block text-sm text-[#605D55] dark:text-[#A8A49C] leading-relaxed mt-0.5">{job.text}</span>
-                  <span className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
-                    Sign in to get started <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                  </span>
-                </span>
-                </a>
-              </li>
-            ))}
-          </ul>
-
-          <figure className="hidden sm:block">
-            <figcaption className="text-xs text-[#737067] dark:text-[#9C988F] mb-1.5">A glimpse of your research workspace · illustrative example</figcaption>
-            <div className="relative bg-white dark:bg-[#1A1916] border border-[#E2DFD8] dark:border-[#2C2A26] rounded-2xl p-3.5 pl-5 shadow-2xs max-w-xl">
-              <span className="absolute left-0 top-0 bottom-0 w-1 rounded-l-sm bg-blue-500" />
-              <div className="text-lg font-semibold leading-snug">Sentiment analysis in Bangla using transformers</div>
-              <div className="text-[13px] text-[#605D55] dark:text-[#A8A49C] mt-1">
-                <span className="font-semibold text-blue-800 dark:text-blue-300">B.Sc. Thesis</span> · 2025 · a university in Dhaka · Advisor named
-              </div>
-              <div className="mt-2 flex items-center gap-1.5 text-[13px]">
-                {['Open PDF', 'Save', 'Cite', 'More'].map((action, index) => (
-                  <a key={action} href="#sign-in" onClick={(event) => goToSignIn(event, action)}
-                    aria-label={`${action} — sign in to use paper tools`}
-                    className={`px-2.5 py-1 rounded-2xl ${index === 0 ? 'bg-[#1C1B18] dark:bg-amber-400 text-white dark:text-neutral-950 font-semibold' : 'border border-[#D5D1C7] dark:border-[#383530] hover:border-emerald-600'}`}>
-                    {action}
-                  </a>
-                ))}
-              </div>
-            </div>
-          </figure>
-        </div>
-
-        {/* Sign in */}
-        <div id="sign-in" className="lg:col-span-2 lg:sticky lg:top-6 scroll-mt-4">
-          <div className="bg-white dark:bg-[#1A1916] border border-[#E2DFD8] dark:border-[#2C2A26] rounded-2xl shadow-sm p-5 sm:p-6 space-y-5">
-            <div>
-              <h2 ref={signInHeadingRef} tabIndex={-1} className="text-xl font-serif-title text-[#1C1B18] dark:text-[#F0EDE6]">Sign in to start</h2>
-              {signInIntent && <p role="status" className="mt-2 text-sm font-medium text-emerald-800 dark:text-emerald-300">{signInIntent}: continue with Google to get started.</p>}
-              <p className="text-sm text-[#605D55] dark:text-[#A8A49C] mt-1 leading-relaxed">
-                Use any Google account. New students add their university details after signing in.
-              </p>
-            </div>
-
-            {error && (
-              <div role="alert" className="p-3 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-sm flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{error}</span>
-              </div>
-            )}
-
-            {isGoogleConfigured ? (
-              <div className="w-full flex flex-col items-center justify-center py-4 bg-[#FAF9F5] dark:bg-[#201F1C] border border-[#E5E2DA] dark:border-[#2C2A26] rounded-2xl px-3 space-y-2 overflow-hidden">
-                <div className="w-full flex justify-center">
+            <section id="sign-in" className="archive-sign-in" aria-labelledby="archive-sign-in-heading">
+              <h2 id="archive-sign-in-heading" ref={signInHeadingRef} tabIndex={-1}>Sign in to start</h2>
+              <p>Continue with Google. New students add their university details for verification.</p>
+              {signInIntent && <p role="status" className="archive-intent">Sign in to {signInIntent.toLowerCase()}.</p>}
+              {error && (
+                <div role="alert" className="rounded-lg p-3 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-red-800 dark:text-red-300 text-sm flex items-start gap-2">
+                  <AlertCircle size={16} className="shrink-0 mt-0.5" /> <span>{error}</span>
+                </div>
+              )}
+              {isGoogleConfigured ? (
+                <div className="archive-google">
                   <GoogleLogin
                     onSuccess={handleGoogleSuccess}
                     onError={handleGoogleError}
-                    theme="filled_black"
+                    theme={resolvedTheme === 'dark' ? 'filled_black' : 'outline'}
                     size="large"
-                    width="280"
                     text="continue_with"
                     shape="rectangular"
                   />
+                  {loading && <span role="status">Signing you in…</span>}
                 </div>
-                {loading && (
-                  <div role="status" className="text-xs text-[#737067] dark:text-[#9C988F] text-center animate-pulse">
-                    Signing you in…
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="p-4 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-300 rounded-2xl space-y-2 text-sm">
-                <div className="font-bold flex items-center gap-1.5 text-amber-950 dark:text-amber-200">
-                  <AlertCircle className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
-                  Sign-in is not set up yet
-                </div>
-                <p className="text-xs leading-relaxed text-amber-800 dark:text-amber-300">
-                  For the site owner: set <code className="bg-amber-100 dark:bg-amber-900/50 px-1 py-0.5 rounded text-amber-950 dark:text-amber-200 font-bold">VITE_GOOGLE_CLIENT_ID</code> in the frontend settings to a Google client ID, then build again.
+              ) : (
+                <p role="status" className="rounded-lg p-3 bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-300">
+                  Google Sign-In is currently unavailable.
                 </p>
-              </div>
-            )}
-
-            <ol className="space-y-2 text-sm text-[#524F47] dark:text-[#B0ACA2]">
-              {[
-                'Sign in with Google.',
-                'Add your university, student ID and academic program.',
-                'Start searching once the team has checked your details.',
-              ].map((text, index) => (
-                <li key={text} className="flex items-start gap-2.5">
-                  <span className="mt-0.5 w-5 h-5 shrink-0 rounded-full border border-[#D5D1C7] dark:border-[#383530] text-[11px] font-bold flex items-center justify-center">
-                    {index + 1}
-                  </span>
-                  <span className="leading-relaxed">{text}</span>
-                </li>
-              ))}
-            </ol>
-
-            <p className="text-xs text-[#737067] dark:text-[#9C988F] leading-relaxed border-t border-[#F0ECE1] dark:border-[#2C2A26] pt-3">
-              Your academic details are used only to confirm you are a university scholar. Editors and administrators sign in here as well.
-            </p>
+              )}
+            </section>
+          </div>
+          <div className="archive-picture" aria-hidden="true">
+            <img src={readingRoom} alt="" width="1000" height="1250" fetchPriority="high" />
           </div>
         </div>
+
+        <ul className="archive-tools" aria-label="Research tools">
+          {tools.map(({ icon: Icon, title, description }) => (
+            <li key={title}>
+              <a href="#sign-in" onClick={event => goToSignIn(event, title)}>
+                <span className="archive-tool-icon"><Icon size={18} aria-hidden="true" /></span>
+                <span><strong>{title}</strong><span>{description}</span></span>
+                <ArrowUpRight className="archive-tool-arrow" size={15} aria-hidden="true" />
+              </a>
+            </li>
+          ))}
+        </ul>
       </main>
 
-      <footer className="max-w-6xl mx-auto w-full px-5 sm:px-6 py-4 border-t border-[#E2DFD8] dark:border-[#2C2A26] text-center text-xs text-[#737067] dark:text-[#9C988F]">
-        Prepared and developed by CSE IMPOSTERS TEAM
-      </footer>
+      <footer className="archive-footer archive-width">Prepared and developed by CSE IMPOSTERS TEAM</footer>
     </div>
   );
 }

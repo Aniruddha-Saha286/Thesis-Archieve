@@ -1,6 +1,7 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import './index.css';
+import './archive-design.css';
 import App from './App.jsx';
 import SharedCollectionPage from './components/SharedCollectionPage';
 import InstallAppPrompt from './components/InstallAppPrompt';
