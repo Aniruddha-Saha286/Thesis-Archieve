@@ -56,6 +56,10 @@ test('dataset source outages are shown as errors and the same query can be retri
   await page.route('**/api/datasets?**', route => route.fulfill({ json: { datasets: [{ id: 'fixture-dataset', title: 'Fixture genomics dataset', url: 'https://example.org/data' }], pagination: { hasMore: false } } }));
   await page.getByLabel('Search datasets', { exact: true }).press('Enter');
   await expect(page.getByText('Fixture genomics dataset', { exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/dq=genomics/);
+  await page.reload();
+  await expect(page.getByLabel('Search datasets', { exact: true })).toHaveValue('genomics');
+  await expect(page.getByText('Fixture genomics dataset', { exact: true })).toBeVisible();
 });
 
 for (const width of [320, 390, 768, 1440]) {

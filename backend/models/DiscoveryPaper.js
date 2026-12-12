@@ -12,7 +12,8 @@ const schema = new mongoose.Schema({
 });
 schema.index({ identityKeys: 1 }, { unique: true });
 schema.index({ venueId: 1, publishedYear: -1, publicationDate: -1, _id: -1 });
-schema.index({ publishedYear: 1, publicationDate: -1, _id: -1 });
+schema.index({ publishedYear: -1, publicationDate: -1, _id: -1 });
+schema.index({ 'record.doi': 1 }, { sparse: true });
 schema.index({ publicationDate: -1, _id: -1 });
 schema.index({ firstSeenAt: -1, _id: -1 });
 schema.index({ searchText: 'text' });

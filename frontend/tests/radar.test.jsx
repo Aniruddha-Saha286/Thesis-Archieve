@@ -55,7 +55,7 @@ describe('Research Radar', () => {
   it('shows partial coverage without removing normalized papers', async () => {
     axios.get.mockResolvedValue({ data: { ...response.data, health: { state: 'partial_failure', hasIndexedPapers: true } } });
     render(<ResearchRadar />); await screen.findByText(paper.title); expect(screen.getByText(/coverage may be incomplete/)).toBeVisible();
-    expect(screen.getByLabelText('Time window')).toHaveValue('year');
+    expect(screen.getByLabelText('Time window')).toHaveValue('all');
   });
   it('follows immediate input and explains duplicate and quota failures', async () => {
     axios.post.mockRejectedValueOnce({ response: { status: 409 } }).mockRejectedValueOnce({ response: { status: 403, data: { code: 'FEATURE_LOCKED' } } });
@@ -87,5 +87,16 @@ describe('Research Radar', () => {
     fireEvent.change(screen.getByLabelText('Conference or journal'), { target: { value: 'iccv' } });
     expect(screen.getByLabelText('Edition year')).toHaveValue(''); expect(screen.getByText(/Edition cleared/)).toBeVisible();
     expect([...screen.getByLabelText('Edition year').options].map(o => o.value)).not.toContain('2026');
+  });
+  it('submits topics immediately and disables an earlier query’s pagination while typing', async () => {
+    render(<ResearchRadar />);
+    await screen.findByText('Load more papers');
+    fireEvent.change(screen.getByLabelText('Search topics and venues'), { target: { value: 'image inpainting' } });
+    expect(screen.queryByText('Load more papers')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Search feed' }));
+    await waitFor(() => expect(axios.get).toHaveBeenLastCalledWith('/api/research/radar', expect.objectContaining({
+      params: expect.objectContaining({ q: 'image inpainting', range: 'all' }),
+    })));
+    expect(axios.get.mock.lastCall[1].params).not.toHaveProperty('cursor');
   });
 });

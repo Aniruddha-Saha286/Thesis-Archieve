@@ -1,228 +1,158 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import axios from 'axios';
-import { X, Send, MessageSquare, CheckCircle2, Loader2 } from 'lucide-react';
+import { ArrowLeft, LockKeyhole, MessageSquare, Plus, Send, X } from 'lucide-react';
 import { useSocket } from '../context/SocketContext';
-import useEscapeToClose from '../hooks/useEscapeToClose';
 import { timeAgo } from '../utils/timeAgo';
+import SupportTranscript from './SupportTranscript';
 
-const CATEGORIES = [
-  { value: 'bug', label: 'Something is not working' },
-  { value: 'idea', label: 'Idea or suggestion' },
-  { value: 'complaint', label: 'Complaint' },
-  { value: 'question', label: 'Question' },
-  { value: 'other', label: 'Other' },
-];
-
-const STATUS_WORDS = {
-  new: { label: 'Sent', tone: 'bg-[#F2EFE8] dark:bg-[#2A2824] text-[#524F47] dark:text-[#B3AFA6] border-[#D5D1C7] dark:border-[#383530]' },
-  in_progress: { label: 'Being looked at', tone: 'bg-blue-50 dark:bg-blue-950/40 text-blue-900 dark:text-blue-300 border-blue-200 dark:border-blue-800' },
-  answered: { label: 'Answered', tone: 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800' },
-  closed: { label: 'Closed', tone: 'bg-[#F2EFE8] dark:bg-[#2A2824] text-[#524F47] dark:text-[#B3AFA6] border-[#D5D1C7] dark:border-[#383530]' },
+const CATEGORIES = {
+  question: 'Question', bug: 'Something is not working', idea: 'Idea or suggestion',
+  complaint: 'Complaint', other: 'Other',
 };
+const STATES = { new: 'Awaiting team', in_progress: 'In review', answered: 'Answered', closed: 'Closed' };
+const MAX_MESSAGE_LENGTH = 2000;
+const MAX_REPLIES = 24;
 
-const MIN_LENGTH = 5;
-const MAX_LENGTH = 2000;
+export default function FeedbackModal({ isOpen, ...props }) {
+  return isOpen ? <SupportInbox {...props} /> : null;
+}
 
-export default function FeedbackModal({ isOpen, onClose, pageContext = '' }) {
-  useEscapeToClose(onClose, isOpen);
+function SupportInbox({ onClose, pageContext = '', initialThreadId }) {
+  const dialog = useRef(null);
+  const detailHeading = useRef(null);
+  const newMessageButton = useRef(null);
   const { notificationTick } = useSocket();
-
-  const [category, setCategory] = useState('bug');
-  const [message, setMessage] = useState('');
+  const [threads, setThreads] = useState([]);
+  const [selection, setSelection] = useState(initialThreadId || '');
+  const [category, setCategory] = useState('question');
+  const [drafts, setDrafts] = useState({});
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [sendError, setSendError] = useState('');
   const [sending, setSending] = useState(false);
-  const [error, setError] = useState('');
-  const [justSent, setJustSent] = useState(false);
-
-  const [mine, setMine] = useState([]);
-  const [loadingMine, setLoadingMine] = useState(false);
-  const [mineFailed, setMineFailed] = useState(false);
-
-  const loadMine = useCallback(async () => {
-    try {
-      setLoadingMine(true);
-      const res = await axios.get('/api/feedback/mine');
-      const list = Array.isArray(res.data?.feedback) ? res.data.feedback : [];
-      setMine(list);
-      setMineFailed(false);
-      list
-        .filter((item) => item.adminReply && !item.userSeenReply)
-        .forEach((item) => {
-          axios.put(`/api/feedback/${item._id}/seen`).catch(() => {});
-        });
-    } catch (err) {
-      setMineFailed(true);
-    } finally {
-      setLoadingMine(false);
-    }
-  }, []);
+  const [notice, setNotice] = useState('');
+  const selected = threads.find(item => item._id === selection);
+  const draft = drafts[selection] || '';
+  const seen = useRef(new Set());
 
   useEffect(() => {
-    if (isOpen) {
-      setError('');
-      setJustSent(false);
-      loadMine();
-    }
-  }, [isOpen, loadMine, notificationTick]);
-
-  if (!isOpen) return null;
-
-  const trimmedLength = message.trim().length;
-  const canSend = trimmedLength >= MIN_LENGTH && trimmedLength <= MAX_LENGTH && !sending;
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    if (!canSend) return;
+    const element = dialog.current;
+    element.showModal();
+    return () => element.close();
+  }, []);
+  useEffect(() => {
+    if (selection) detailHeading.current?.focus();
+  }, [selection, Boolean(selected)]);
+  const load = useCallback(async (signal) => {
+    setLoadError(false);
     try {
-      setSending(true);
-      setError('');
-      const res = await axios.post('/api/feedback', { category, message: message.trim(), pageContext });
-      setMessage('');
-      setJustSent(true);
-      if (res.data?.feedback) setMine((prev) => [res.data.feedback, ...prev]);
-    } catch (err) {
-      setError(err.response?.data?.message || 'Your message could not be sent. Please try again.');
+      const { data } = await axios.get('/api/feedback/mine', { signal });
+      if (!signal?.aborted) setThreads(Array.isArray(data?.feedback) ? data.feedback : []);
+    } catch {
+      if (!signal?.aborted) setLoadError(true);
+    } finally {
+      if (!signal?.aborted) setLoading(false);
+    }
+  }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    load(controller.signal);
+    return () => controller.abort();
+  }, [notificationTick, load]);
+
+  useEffect(() => {
+    if (!selected?.adminReply || selected.userSeenReply) return;
+    const key = selected._id + ':' + selected.repliedAt;
+    if (seen.current.has(key)) return;
+    seen.current.add(key);
+    axios.put('/api/feedback/' + selected._id + '/seen', { repliedAt: selected.repliedAt })
+      .then(() => setThreads(current => current.map(item => item._id === selected._id && item.repliedAt === selected.repliedAt
+        ? { ...item, userSeenReply: true }
+        : item)))
+      .catch(() => seen.current.delete(key));
+  }, [selected]);
+
+  const choose = (next) => {
+    setSelection(next);
+    setNotice('');
+    setSendError('');
+  };
+
+  const send = async (event) => {
+    event.preventDefault();
+    if (sending || draft.trim().length < 5) return;
+    setSending(true);
+    setSendError('');
+    try {
+      const { data } = selected
+        ? await axios.post('/api/feedback/' + selected._id + '/replies', { message: draft.trim() })
+        : await axios.post('/api/feedback', { message: draft.trim(), category, pageContext });
+      setThreads(current => [data.feedback, ...current.filter(thread => thread._id !== data.feedback._id)]);
+      setDrafts(current => ({ ...current, [selection]: '' }));
+      setSelection(data.feedback._id);
+      setNotice('Message sent.');
+    } catch (error) {
+      setSendError(error.response?.data?.message || 'Your message could not be sent. Try again.');
     } finally {
       setSending(false);
     }
   };
+  const composing = selection === 'compose';
+  const canReply = selected && selected.status !== 'closed' && (selected.replies?.length || 0) < MAX_REPLIES;
+  const detail = Boolean(selection);
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="feedback-title"
-      className="motion-overlay fixed inset-0 z-50 bg-neutral-950/70 dark:bg-black/80 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 overflow-y-auto"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
-      <div className="bg-white dark:bg-[#1A1916] border border-[#D5D1C7] dark:border-[#2C2A26] rounded-sm w-full max-w-lg shadow-2xl max-h-[92vh] flex flex-col text-[#1C1B18] dark:text-[#F0EDE6]">
-        <div className="flex items-start justify-between gap-3 px-5 pt-4 pb-3 border-b border-[#E2DFD8] dark:border-[#2C2A26] shrink-0">
-          <div>
-            <h2 id="feedback-title" className="text-lg font-serif-title flex items-center gap-2">
-              <MessageSquare className="w-4 h-4 text-amber-700 dark:text-amber-400" />
-              <span>Message the team</span>
-            </h2>
-            <p className="text-xs text-[#605D55] dark:text-[#A8A49C] mt-0.5">
-              Report a problem, suggest something, or ask a question. Replies appear here and under the bell.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            title="Close (Esc)"
-            className="text-[#605D55] dark:text-[#9C988F] hover:text-[#1C1B18] dark:hover:text-[#F0EDE6] hover:bg-[#F2EFE8] dark:hover:bg-[#2A2824] rounded-sm cursor-pointer min-h-[40px] min-w-[40px] flex items-center justify-center -mr-2 -mt-1"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        <div className="overflow-y-auto px-5 py-4 space-y-5">
-          <form onSubmit={handleSubmit} className="space-y-3">
-            <div>
-              <label htmlFor="feedback-category" className="block text-xs font-semibold mb-1">What is it about?</label>
-              <select
-                id="feedback-category"
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                className="w-full bg-[#FAF9F5] dark:bg-[#201F1C] border border-[#D5D1C7] dark:border-[#383530] px-3 py-2 text-sm rounded-sm focus:outline-none focus:border-[#1C1B18] dark:focus:border-amber-400"
-              >
-                {CATEGORIES.map((c) => (
-                  <option key={c.value} value={c.value}>{c.label}</option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="feedback-message" className="block text-xs font-semibold mb-1">Your message</label>
-              <textarea
-                id="feedback-message"
-                rows={4}
-                value={message}
-                maxLength={MAX_LENGTH}
-                onChange={(e) => {
-                  setMessage(e.target.value);
-                  setJustSent(false);
-                }}
-                placeholder="What happened, and what did you expect? For a problem, say which page and what you clicked."
-                className="w-full bg-[#FAF9F5] dark:bg-[#201F1C] border border-[#D5D1C7] dark:border-[#383530] px-3 py-2 text-sm rounded-sm focus:outline-none focus:border-[#1C1B18] dark:focus:border-amber-400 placeholder-[#8C887E] dark:placeholder-[#736E66]"
-              />
-              <div className="flex items-center justify-between text-[11px] text-[#737067] dark:text-[#9C988F] mt-0.5">
-                <span>{trimmedLength > 0 && trimmedLength < MIN_LENGTH ? 'A few more words, please.' : ''}</span>
-                <span>{trimmedLength} / {MAX_LENGTH}</span>
-              </div>
-            </div>
-
-            {error && (
-              <div role="alert" className="p-2.5 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-xs rounded-sm">
-                {error}
-              </div>
-            )}
-            {justSent && (
-              <div role="status" className="p-2.5 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200 text-xs rounded-sm flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 shrink-0" />
-                <span>Sent. The team will reply here.</span>
-              </div>
-            )}
-
-            <div className="flex justify-end">
-              <button
-                type="submit"
-                disabled={!canSend}
-                className="min-h-[40px] bg-[#1C1B18] hover:bg-[#2E2C28] dark:bg-amber-400 dark:hover:bg-amber-300 text-white dark:text-neutral-950 px-4 py-2 rounded-sm text-sm font-semibold flex items-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-                <span>{sending ? 'Sending…' : 'Send'}</span>
-              </button>
-            </div>
-          </form>
-
-          <div className="border-t border-[#F0ECE1] dark:border-[#2C2A26] pt-4 space-y-2.5">
-            <h3 className="text-xs font-mono-meta font-bold uppercase tracking-wider text-[#605D55] dark:text-[#9C988F]">
-              Your messages {mine.length > 0 ? `(${mine.length})` : ''}
-            </h3>
-
-            {loadingMine && mine.length === 0 ? (
-              <p className="text-xs text-[#737067] dark:text-[#9C988F]">Loading…</p>
-            ) : mineFailed && mine.length === 0 ? (
-              <p className="text-xs text-[#737067] dark:text-[#9C988F]">
-                Your earlier messages could not be loaded.{' '}
-                <button type="button" onClick={loadMine} className="underline font-semibold text-[#1C1B18] dark:text-[#F0EDE6] cursor-pointer">Try again</button>
-              </p>
-            ) : mine.length === 0 ? (
-              <p className="text-xs text-[#737067] dark:text-[#9C988F]">You have not sent anything yet.</p>
-            ) : (
-              <ul className="space-y-2.5">
-                {mine.map((item) => {
-                  const status = STATUS_WORDS[item.status] || STATUS_WORDS.new;
-                  const categoryLabel = CATEGORIES.find((c) => c.value === item.category)?.label || 'Other';
-                  return (
-                    <li key={item._id} className="border border-[#E2DFD8] dark:border-[#2C2A26] rounded-sm p-3 text-xs space-y-2">
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <span className="font-semibold">{categoryLabel}</span>
-                        <span className="flex items-center gap-2">
-                          <span className="text-[11px] text-[#8C887E] dark:text-[#736E66]">{timeAgo(item.createdAt)}</span>
-                          <span className={`px-1.5 py-0.5 rounded-sm border text-[11px] ${status.tone}`}>{status.label}</span>
-                        </span>
-                      </div>
-                      <p className="text-[#524F47] dark:text-[#B3AFA6] leading-relaxed whitespace-pre-line break-words">{item.message}</p>
-                      {item.adminReply && (
-                        <div className="bg-emerald-50/70 dark:bg-emerald-950/30 border-l-4 border-emerald-500 pl-3 pr-2 py-2 space-y-0.5">
-                          <div className="text-[11px] font-semibold text-emerald-900 dark:text-emerald-300">
-                            Reply from the team{item.repliedAt ? ` · ${timeAgo(item.repliedAt)}` : ''}
-                          </div>
-                          <p className="text-[#1C1B18] dark:text-[#F0EDE6] leading-relaxed whitespace-pre-line break-words">{item.adminReply}</p>
-                        </div>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
+    <dialog ref={dialog} className="support-dialog" aria-labelledby="support-title"
+      onCancel={event => { event.preventDefault(); onClose(); }}
+      onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
+      <div className="support-shell">
+        <header className="support-header">
+          <span className="support-icon"><MessageSquare size={20} aria-hidden="true" /></span>
+          <div><h2 id="support-title">Support Inbox</h2><p><LockKeyhole size={13} aria-hidden="true" /> Private with the archive team</p></div>
+          <button className="support-close" type="button" aria-label="Close support inbox" onClick={onClose}><X size={20} /></button>
+        </header>
+        <div className="support-layout" data-detail={detail}>
+          <aside className="support-threads" aria-label="Your conversations">
+            <button ref={newMessageButton} className="support-primary w-full" type="button" onClick={() => choose('compose')} disabled={sending}><Plus size={16} /> New message</button>
+            <ul>
+              {threads.map(item => <li key={item._id}>
+                <button type="button" aria-pressed={selection === item._id} disabled={sending} onClick={() => choose(item._id)}>
+                  <strong>{CATEGORIES[item.category] || 'Other'}</strong>
+                  <small className="truncate">{item.message}</small>
+                  <span>{item.adminReply && !item.userSeenReply && !seen.current.has(item._id + ':' + item.repliedAt) ? 'New reply · ' : ''}{STATES[item.status]}</span>
+                  <small>{timeAgo(item.updatedAt || item.createdAt)}</small>
+                </button>
+              </li>)}
+            </ul>
+            {loading && <p role="status">Loading conversations…</p>}
+            {loadError && <p role="alert">Could not load messages. <button className="underline" onClick={() => load()}>Try again</button></p>}
+            {!loading && !loadError && !threads.length && <p>Your conversations will appear here.</p>}
+          </aside>
+          <section className="support-detail" aria-label="Message details">
+            {detail && <button className="support-back" type="button" disabled={sending} onClick={() => {
+              choose('');
+              requestAnimationFrame(() => newMessageButton.current?.focus());
+            }}><ArrowLeft size={16} /> Conversations</button>}
+            {selected ? <>
+              <div className="support-thread-title"><h3 ref={detailHeading} tabIndex={-1}>{CATEGORIES[selected.category] || 'Other'}</h3><span>{STATES[selected.status]}</span></div>
+              <SupportTranscript item={selected} />
+              {!canReply && <p className="support-hint">{selected.status === 'closed' ? 'This conversation is closed.' : 'This conversation has reached its reply limit.'} <button type="button" className="underline" onClick={() => choose('compose')}>Start a new message</button></p>}
+            </> : composing ? <h3 ref={detailHeading} tabIndex={-1}>How can we help?</h3> :
+              <div className="support-empty"><MessageSquare size={30} aria-hidden="true" /><h3>Talk to the archive team</h3><p>Ask a question or open an earlier conversation to see your replies.</p>
+                <button type="button" className="support-primary" onClick={() => choose('compose')}><Plus size={16} /> New message</button></div>}
+            {detail && !selected && !composing && <p role="status">{loading ? 'Loading conversation…' : 'This conversation is unavailable. Choose another conversation.'}</p>}
+            {(composing || canReply) && <form className="support-form" onSubmit={send}>
+              {composing && <label>Topic <select value={category} onChange={event => setCategory(event.target.value)}>
+                {Object.entries(CATEGORIES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select></label>}
+              <label>{composing ? 'Your message' : 'Your reply'}<textarea rows={3} maxLength={MAX_MESSAGE_LENGTH} value={draft} onChange={event => setDrafts(current => ({ ...current, [selection]: event.target.value }))} /></label>
+              {sendError && <p role="alert" className="support-error">{sendError} <button type="button" className="underline" onClick={() => load()}>Refresh inbox</button></p>}
+              <button className="support-primary" disabled={sending || draft.trim().length < 5}><Send size={15} />{sending ? 'Sending…' : composing ? 'Send message' : 'Send reply'}</button>
+            </form>}
+            {notice && <p role="status" className="support-hint">{notice}</p>}
+          </section>
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

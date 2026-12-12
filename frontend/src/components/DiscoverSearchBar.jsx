@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
+import readingRoom from '../assets/archive-reading-room.webp';
 import {
   Search,
   X,
@@ -47,6 +48,7 @@ export default function DiscoverSearchBar({
   const [authorCandidates, setAuthorCandidates] = useState([]);
   const [loadingCandidates, setLoadingCandidates] = useState(false);
   const [showAuthorDropdown, setShowAuthorDropdown] = useState(false);
+  const [authorError, setAuthorError] = useState('');
   const authorDropdownRef = useRef(null);
   const authorSearchTimerRef = useRef(null);
   const authorRequestIdRef = useRef(0);
@@ -73,6 +75,9 @@ export default function DiscoverSearchBar({
   useEffect(() => {
     const handleClickOutside = (e) => {
       if (authorDropdownRef.current && !authorDropdownRef.current.contains(e.target)) {
+        ++authorRequestIdRef.current;
+        clearTimeout(authorSearchTimerRef.current);
+        setLoadingCandidates(false);
         setShowAuthorDropdown(false);
         setShowSuggestions(false);
       }
@@ -102,9 +107,14 @@ export default function DiscoverSearchBar({
 
     if (searchMode === 'authors') {
       if (authorSearchTimerRef.current) clearTimeout(authorSearchTimerRef.current);
+      const requestId = ++authorRequestIdRef.current;
+      setAuthorError('');
+      setAuthorCandidates([]);
+      setShowAuthorDropdown(false);
+      candidateQueryRef.current = '';
+      setLoadingCandidates(false);
       if (val.trim().length >= 2) {
         authorSearchTimerRef.current = setTimeout(async () => {
-          const requestId = ++authorRequestIdRef.current;
           const queryUsed = val.trim();
           try {
             setLoadingCandidates(true);
@@ -115,17 +125,12 @@ export default function DiscoverSearchBar({
             setShowAuthorDropdown(true);
           } catch (err) {
             if (requestId !== authorRequestIdRef.current) return;
-            console.error('Author autocomplete error:', err);
+            setAuthorError('Author search is unavailable. Try again.');
+            setShowAuthorDropdown(true);
           } finally {
             if (requestId === authorRequestIdRef.current) setLoadingCandidates(false);
           }
         }, 300);
-      } else {
-        authorRequestIdRef.current += 1;
-        candidateQueryRef.current = '';
-        setLoadingCandidates(false);
-        setAuthorCandidates([]);
-        setShowAuthorDropdown(false);
       }
       return;
     }
@@ -140,28 +145,34 @@ export default function DiscoverSearchBar({
     }
     if (searchMode === 'authors') {
       const q = inputValue.trim();
-      if (!q) return;
+      if (q.length < 2) { setAuthorError('Enter at least two characters to find an author.'); setShowAuthorDropdown(true); return; }
       if (authorCandidates.length > 0 && candidateQueryRef.current === q) {
-        if (onSelectAuthor) onSelectAuthor(authorCandidates[0]);
+        if (authorCandidates.length === 1) onSelectAuthor?.(authorCandidates[0]);
+        else setShowAuthorDropdown(true);
         return;
       }
       if (authorSearchTimerRef.current) clearTimeout(authorSearchTimerRef.current);
+      const requestId = ++authorRequestIdRef.current;
+      setAuthorError('');
       try {
         setLoadingCandidates(true);
-        const requestId = ++authorRequestIdRef.current;
-        const res = await axios.get('/api/authors/search', { params: { q, limit: 1 } });
+        const res = await axios.get('/api/authors/search', { params: { q, limit: 6 } });
         if (requestId !== authorRequestIdRef.current) return;
-        if (Array.isArray(res.data) && res.data.length > 0) {
-          if (onSelectAuthor) onSelectAuthor(res.data[0]);
+        const matches = Array.isArray(res.data) ? res.data : [];
+        if (matches.length === 1) {
+          onSelectAuthor?.(matches[0]);
         } else {
           candidateQueryRef.current = q;
-          setAuthorCandidates([]);
+          setAuthorCandidates(matches);
           setShowAuthorDropdown(true);
         }
       } catch (err) {
-        console.error('Author search error:', err);
+        if (requestId === authorRequestIdRef.current) {
+          setAuthorError('Author search is unavailable. Try again.');
+          setShowAuthorDropdown(true);
+        }
       } finally {
-        setLoadingCandidates(false);
+        if (requestId === authorRequestIdRef.current) setLoadingCandidates(false);
       }
       return;
     }
@@ -170,13 +181,14 @@ export default function DiscoverSearchBar({
 
   const handleClear = () => {
     setInputValue('');
+    setAuthorError('');
     setShowSuggestions(false);
     authorRequestIdRef.current += 1;
     candidateQueryRef.current = '';
     setLoadingCandidates(false);
     setAuthorCandidates([]);
     setShowAuthorDropdown(false);
-    triggerSearch('');
+    if (searchMode !== 'authors') triggerSearch('');
   };
 
   const pubTypes = [
@@ -190,11 +202,17 @@ export default function DiscoverSearchBar({
 
   return (
     <div className="discovery-search border-b border-[#E2DFD8] dark:border-[#2A2824]">
-      <div className="research-hero text-white transition-colors py-7 md:py-10">
+      <div className="research-hero discover-reading-room text-white transition-colors">
       <div className="max-w-7xl mx-auto px-4 md:px-6 space-y-5">
-        <div className="max-w-2xl">
-          <h1 className="discovery-title font-serif-title">Find papers for <em className="text-[#CFE4BA]">your next idea.</em></h1>
-          <p className="text-sm md:text-base text-stone-200 mt-3 leading-relaxed">Search theses and scholarly publications by topic or author.</p>
+        <div className="discover-reading-intro">
+          <div>
+            <p className="discover-index-label">The research catalogue</p>
+            <h1 className="discovery-title font-serif-title">Find papers for <em>your next idea.</em></h1>
+            <p className="text-sm md:text-base text-stone-200 mt-3 leading-relaxed">Search theses and scholarly publications by topic or author.</p>
+          </div>
+          <div className="discover-reading-image" aria-hidden="true">
+            <img src={readingRoom} alt="" width="1000" height="1250" />
+          </div>
         </div>
         <div className="flex flex-col-reverse md:flex-row md:items-center gap-2.5">
         {/* Prominent Search Form */}
@@ -215,6 +233,7 @@ export default function DiscoverSearchBar({
                     event.preventDefault(); setSuggestionIndex(i => event.key === 'ArrowDown' ? (i + 1) % suggestions.length : (i <= 0 ? suggestions.length - 1 : i - 1));
                   }
                 }}
+                maxLength={300}
                 value={inputValue}
                 onChange={handleChange}
                 onFocus={() => {
@@ -285,13 +304,14 @@ export default function DiscoverSearchBar({
               ) : (
                 <div className="divide-y divide-[#F2EFE8] dark:divide-[#2E2B26] max-h-80 overflow-y-auto">
                   {authorCandidates.map((cand) => (
-                    <div
+                    <button
+                      type="button"
                       key={cand.id}
                       onClick={() => {
                         if (onSelectAuthor) onSelectAuthor(cand);
                         setShowAuthorDropdown(false);
                       }}
-                      className="p-3.5 hover:bg-[#FAF9F5] dark:hover:bg-[#24211D] cursor-pointer transition flex items-center justify-between gap-3"
+                      className="w-full text-left p-3.5 hover:bg-[#FAF9F5] dark:hover:bg-[#24211D] cursor-pointer transition flex items-center justify-between gap-3"
                     >
                       <div className="space-y-0.5">
                         <div className="flex items-center gap-2">
@@ -326,7 +346,7 @@ export default function DiscoverSearchBar({
                           {cand.worksCount || 0} works {cand.hIndex ? `· h-index: ${cand.hIndex}` : ''}
                         </div>
                       </div>
-                    </div>
+                    </button>
                   ))}
                 </div>
               )}
@@ -339,8 +359,13 @@ export default function DiscoverSearchBar({
             <button
               type="button"
               onClick={() => {
-                if (onChangeSearchMode) onChangeSearchMode('publications');
+                if (searchMode !== 'authors') return;
+                ++authorRequestIdRef.current;
+                clearTimeout(authorSearchTimerRef.current);
+                setLoadingCandidates(false);
+                setInputValue(searchQuery);
                 setShowAuthorDropdown(false);
+                onChangeSearchMode?.('publications');
               }}
               aria-pressed={searchMode === 'publications'}
               className={`px-3 py-1.5 rounded-xl transition flex items-center gap-1.5 cursor-pointer font-bold ${
@@ -356,7 +381,13 @@ export default function DiscoverSearchBar({
             <button
               type="button"
               onClick={() => {
-                if (onChangeSearchMode) onChangeSearchMode('authors');
+                if (searchMode === 'authors') return;
+                setInputValue('');
+                setShowSuggestions(false);
+                setShowAuthorDropdown(false);
+                setAuthorCandidates([]);
+                setAuthorError('');
+                onChangeSearchMode?.('authors');
               }}
               aria-pressed={searchMode === 'authors'}
               className={`px-3 py-1.5 rounded-xl transition flex items-center gap-1.5 cursor-pointer font-bold ${
@@ -373,7 +404,7 @@ export default function DiscoverSearchBar({
 
         {searchMode === 'authors' && (
           <p className="text-xs font-mono-meta text-[#B3AFA6] dark:text-[#9E9A90]">
-            Type a researcher&apos;s name or ORCID and pick a match to open their profile. Switch back to <strong>Publications</strong> to search papers.
+            Type a researcher&apos;s name or ORCID and pick a match to open their profile. Switch back to <strong>Papers</strong> to search papers.
           </p>
         )}
 

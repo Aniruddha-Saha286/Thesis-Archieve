@@ -127,6 +127,12 @@ export default function Header({
                   </span>
                 </button>
 
+                {onOpenFeedback && (
+                  <button type="button" className="archive-support-link" onClick={() => onOpenFeedback()} aria-label="Open Support Inbox" title="Support Inbox">
+                    <MessageSquare size={15} aria-hidden="true" /><span className="hidden sm:inline">Support</span>
+                  </button>
+                )}
+
                 {/* Notifications */}
                 <NotificationBell onOpenFeedback={onOpenFeedback} onOpenMembership={onOpenMembership} onOpenAlerts={onOpenAlerts} />
 
@@ -218,7 +224,7 @@ export default function Header({
                             className="w-full text-left px-2 py-1.5 rounded-lg hover:bg-[#FAF9F5] dark:hover:bg-[#252320] flex items-center gap-2 text-xs text-[#1C1B18] dark:text-[#FAF9F5] transition cursor-pointer"
                           >
                             <MessageSquare className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                            <span>Message the team</span>
+                            <span>Support Inbox</span>
                           </button>
                         )}
 

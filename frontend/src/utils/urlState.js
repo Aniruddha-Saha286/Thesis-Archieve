@@ -47,10 +47,11 @@ export function parseUrlState(search) {
   return {
     view: VIEWS.includes(view) ? view : DEFAULT_URL_STATE.view,
     q: cleanText(params.get('q'), 300),
+    datasetQuery: cleanText(params.get('dq'), 300),
     radar: {
       query: cleanText(params.get('rq'), 150),
       venue: ['cvpr','iccv','eccv','wacv','iclr','neurips','jmlr','arxiv'].includes(params.get('rv')) ? params.get('rv') : '',
-      range: ['7','30','90','year'].includes(params.get('rr')) ? params.get('rr') : 'year',
+      range: ['7','30','90','year','all'].includes(params.get('rr')) ? params.get('rr') : 'all',
       mode: params.get('rm') === 'activity' ? 'activity' : 'publication',
       provider: ['CVF','JMLR','OpenReview','DBLP','arXiv'].includes(params.get('rp')) ? params.get('rp') : '',
       year: cleanYear(params.get('ry')),
@@ -86,6 +87,7 @@ export function buildUrl(state, pathname = '/') {
   const params = new URLSearchParams();
 
   if (s.view && s.view !== 'discover' && VIEWS.includes(s.view)) params.set('view', s.view);
+  if (s.view === 'datasets' && s.datasetQuery) params.set('dq', s.datasetQuery);
   if (s.view === 'radar' && s.radar) {
     for (const [key, value] of Object.entries({ rq: s.radar.query, rv: s.radar.venue, rr: s.radar.range, rm: s.radar.mode, rp: s.radar.provider, ry: s.radar.year })) {
       if (value) params.set(key, value);

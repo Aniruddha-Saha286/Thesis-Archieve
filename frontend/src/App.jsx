@@ -193,6 +193,7 @@ export default function App() {
   const [alertTopicSeed, setAlertTopicSeed] = useState('');
   const [isProposeOpen, setIsProposeOpen] = useState(false);
   const [isFeedbackOpen, setIsFeedbackOpen] = useState(false);
+  const [supportThreadId, setSupportThreadId] = useState('');
   const [citingThesis, setCitingThesis] = useState(null);
   const [selectedDetailThesis, setSelectedDetailThesis] = useState(null);
   const [detailInitialTab, setDetailInitialTab] = useState('overview');
@@ -215,9 +216,9 @@ export default function App() {
   const [showProviderDetails, setShowProviderDetails] = useState(false);
 
   // Global Open Science Dataset Discovery State (DataCite & Zenodo)
-  const [datasetQuery, setDatasetQuery] = useState('');
+  const [datasetQuery, setDatasetQuery] = useState(initialUrl.datasetQuery);
   const [datasetRevision, setDatasetRevision] = useState(0);
-  const [datasetInput, setDatasetInput] = useState('');
+  const [datasetInput, setDatasetInput] = useState(initialUrl.datasetQuery);
   const [datasetsList, setDatasetsList] = useState([]);
   const [loadingDatasets, setLoadingDatasets] = useState(false);
   const [datasetError, setDatasetError] = useState(null);
@@ -449,7 +450,7 @@ export default function App() {
     }
   };
 
-  const fetchGlobalDatasets = async (pageOverride) => {
+  const fetchGlobalDatasets = async () => {
     const requestId = ++datasetRequestIdRef.current;
     // Nothing typed yet: show the starting suggestions instead of searching for made-up words
     if (!datasetQuery.trim()) {
@@ -464,11 +465,10 @@ export default function App() {
       setLoadingDatasets(true);
       setDatasetError(null);
       setDatasetPartialResults(false);
-      const activePage = pageOverride !== undefined ? pageOverride : datasetPage;
       const res = await axios.get('/api/datasets', {
         params: {
           q: datasetQuery.trim(),
-          page: activePage,
+          page: datasetPage,
           limit: 15,
         },
       });
@@ -674,6 +674,7 @@ export default function App() {
       {
         view: activeTab === 'publications' ? 'discover' : activeTab,
         radar: radarFilters,
+        datasetQuery,
         q: searchQuery,
         venue: selectedVenue,
         type: selectedPublicationType,
@@ -713,13 +714,18 @@ export default function App() {
     } else {
       window.history.pushState(selectedDetailThesis ? { ttaPaper: true } : null, '', next);
     }
-  }, [isApproved, activeTab, radarFilters, searchQuery, selectedVenue, selectedPublicationType, sortOrder, hasCodeOnly, hasDatasetOnly, degreeFilter, programFilter, hasPdfOnly, isOpenAccessOnly, yearMin, yearMax, selectedDetailThesis, selectedSubjectId, selectedCategory, selectedFieldId, selectedFieldName, selectedPublisher, selectedInstitution, institutionMode, selectedCountries, selectedAuthorFilter, minCitations, academicOnly]);
+  }, [isApproved, activeTab, radarFilters, datasetQuery, searchQuery, selectedVenue, selectedPublicationType, sortOrder, hasCodeOnly, hasDatasetOnly, degreeFilter, programFilter, hasPdfOnly, isOpenAccessOnly, yearMin, yearMax, selectedDetailThesis, selectedSubjectId, selectedCategory, selectedFieldId, selectedFieldName, selectedPublisher, selectedInstitution, institutionMode, selectedCountries, selectedAuthorFilter, minCitations, academicOnly]);
 
   useEffect(() => {
     const handlePopState = () => {
       const target = parseUrlState(window.location.search);
       setActiveTab(target.view);
       if (target.view === 'radar') setRadarFilters(target.radar);
+      if (target.view === 'datasets') {
+        setDatasetQuery(target.datasetQuery);
+        setDatasetInput(target.datasetQuery);
+        setDatasetPage(1);
+      }
       setMobileFilterOpen(false);
       if (target.view === 'discover') {
         const changed =
@@ -809,6 +815,7 @@ export default function App() {
     if (activeTab === 'datasets') {
       fetchGlobalDatasets();
     }
+    return () => { ++datasetRequestIdRef.current; };
   }, [activeTab, datasetQuery, datasetPage, datasetRevision]);
 
   useEffect(() => {
@@ -1122,7 +1129,7 @@ export default function App() {
           onOpenMembership={() => setIsMembershipOpen(true)}
           membershipPlan={membershipPlan}
           onOpenCoverage={() => setIsCoverageOpen(true)}
-          onOpenFeedback={() => setIsFeedbackOpen(true)}
+          onOpenFeedback={(id) => { setSupportThreadId(typeof id === 'string' ? id : ''); setIsFeedbackOpen(true); }}
           onOpenAlerts={() => setIsTopicAlertsOpen(true)}
         />
 
@@ -1144,6 +1151,7 @@ export default function App() {
             setSearchRevision(n => n + 1);
             resetAllFilters(); setSearchQuery(query); setSelectedVenue(venue); setYearMin(year); setYearMax(year);
             setSortOrder('newest'); setSearchMode('publications'); setActiveTab('discover');
+            window.scrollTo({ top: 0, behavior: preferredScrollBehavior() });
           }}
           onViewDetail={(paper, tab = 'overview') => { setSelectedDetailThesis(paper); setDetailInitialTab(tab); }}
           onCompare={handleToggleCompare} comparisonPapers={comparisonPapers} savedPaperIds={savedPaperIds}
@@ -1238,6 +1246,7 @@ export default function App() {
                     type="text"
                     placeholder="What data do you need? e.g. Bangla sentiment, rice leaf images"
                     aria-label="Search datasets"
+                    maxLength={300}
                     value={datasetInput}
                     onChange={(e) => setDatasetInput(e.target.value)}
                     className="w-full pl-9 pr-8 py-2.5 bg-white dark:bg-[#1E1D1A] border border-[#D5D1C7] dark:border-[#38352F] text-sm text-[#1C1B18] dark:text-[#F0EDE6] rounded-xl focus:outline-none focus:border-[#1C1B18] dark:focus:border-amber-400 shadow-2xs transition-colors"
@@ -1254,7 +1263,7 @@ export default function App() {
                       title="Clear search"
                       aria-label="Clear dataset search"
                     >
-                      ✕
+                      <X size={16} aria-hidden="true" />
                     </button>
                   )}
                 </div>
@@ -2435,7 +2444,8 @@ export default function App() {
       {isFeedbackOpen && (
         <FeedbackModal
           isOpen={isFeedbackOpen}
-          onClose={() => setIsFeedbackOpen(false)}
+          initialThreadId={supportThreadId}
+          onClose={() => { setIsFeedbackOpen(false); setSupportThreadId(''); }}
           pageContext={selectedDetailThesis ? `paper:${String(selectedDetailThesis._id || selectedDetailThesis.id).slice(0, 100)}` : activeTab}
         />
       )}

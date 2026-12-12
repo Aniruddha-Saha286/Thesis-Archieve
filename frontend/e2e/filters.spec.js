@@ -28,6 +28,25 @@ async function installFixtures(page) {
   return { catalog, radar };
 }
 
+test('author search lets the reader choose between people with the same name', async ({ page }) => {
+  await installFixtures(page);
+  await page.route('**/api/authors/search?**', route => route.fulfill({ json: [
+    { id: 'A123', name: 'Samira Khan', lastKnownInstitution: { name: 'Fixture university A' } },
+    { id: 'A456', name: 'Samira Khan', lastKnownInstitution: { name: 'Fixture university B' } },
+  ] }));
+  await page.goto('/?q=coastal');
+  await page.getByRole('button', { name: 'Authors', exact: true }).click();
+  const input = page.getByRole('textbox', { name: 'Search researchers' });
+  await expect(input).toHaveValue('');
+  await input.fill('Samira Khan');
+  await input.press('Enter');
+  await expect(page.getByRole('button', { name: /Samira Khan.*Fixture university A/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Samira Khan.*Fixture university B/ })).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Papers', exact: true }).click();
+  await expect(page.getByRole('combobox', { name: 'Search research papers' })).toHaveValue('coastal');
+});
+
 const last = requests => requests.at(-1) || {};
 async function hasParams(requests, expected) {
   await expect.poll(() => Object.fromEntries(Object.keys(expected).map(key => [key, last(requests)[key] ?? '']))).toEqual(expected);
@@ -171,7 +190,7 @@ test('Radar filters combine, reset pagination, preserve reload and handle altern
   await expect(page.getByLabel('Edition year')).toHaveValue('');
   await hasParams(radar, { venue: otherVenue, year: '' });
   await page.getByRole('button', { name: 'Clear all', exact: true }).click();
-  await hasParams(radar, { range: 'year', mode: 'publication', venue: '', provider: '', year: '', q: '', cursor: '' });
+  await hasParams(radar, { range: 'all', mode: 'publication', venue: '', provider: '', year: '', q: '', cursor: '' });
 });
 
 for (const width of [320, 390, 768, 1440]) {

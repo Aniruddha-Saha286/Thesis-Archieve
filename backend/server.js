@@ -152,7 +152,11 @@ const { searchGlobalDatasets } = require('./services/datasetDiscoveryService');
 app.get('/api/datasets', async (req, res) => {
   try {
     const { q, query, page = 1, limit = 15 } = req.query;
-    const searchTerm = (q || query || '').trim();
+    const value = q ?? query ?? '';
+    if (typeof value !== 'string' || value.length > 300) {
+      return res.status(400).json({ message: 'Enter one dataset search query of up to 300 characters.' });
+    }
+    const searchTerm = value.trim();
     const result = await searchGlobalDatasets({ query: searchTerm, page, limit });
     return res.json(result);
   } catch (err) {

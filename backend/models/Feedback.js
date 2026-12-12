@@ -74,8 +74,16 @@ const feedbackSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    replies: {
+      type: [new mongoose.Schema({
+        sender: { type: String, enum: ['user', 'staff'], required: true },
+        message: { type: String, required: true, maxlength: FEEDBACK_REPLY_MAX },
+        sentAt: { type: Date, required: true },
+      })],
+      default: [],
+    },
   },
-  { timestamps: true }
+  { timestamps: true, optimisticConcurrency: true }
 );
 
 module.exports = mongoose.model('Feedback', feedbackSchema);

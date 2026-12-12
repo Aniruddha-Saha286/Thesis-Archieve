@@ -53,6 +53,21 @@ async function runDiscoveryRadarTests() {
   assert.strictEqual(short.filter.venueId, 'cvpr'); assert.strictEqual(short.filter.providers, 'DBLP'); assert(short.filter.publicationDate.$gte instanceof Date);
   assert.strictEqual(parseFeedQuery({ range: 'year' }, now).filter.publishedYear, 2026);
   assert.strictEqual(parseFeedQuery({}, now).filter.publishedYear, 2026);
+  const allYears = parseFeedQuery({ range: 'all', q: 'image-inpainting' }, now);
+  assert.equal(allYears.filter.publishedYear, undefined);
+  assert.equal(allYears.byYear, true);
+  assert.deepEqual(allYears.filter.$text, { $search: 'image inpainting' });
+  const previousYearCursor = Buffer.from(JSON.stringify({
+    f: allYears.fingerprint, id: '000000000000000000000001',
+    y: 2026, at: '1970-01-01T00:00:00.000Z', snapshot: now.toISOString(),
+  })).toString('base64url');
+  const olderPage = parseFeedQuery({ range: 'all', q: 'image-inpainting', cursor: previousYearCursor }, now);
+  assert.deepEqual(olderPage.filter.$or[0], { publishedYear: { $lt: 2026 } });
+  assert.equal(parseFeedQuery({ range: 'all', q: 'CVPR' }, now).filter.venueId, 'cvpr');
+  assert.equal(parseFeedQuery({ range: 'all', q: 'https://doi.org/10.1000/Paper-1' }, now).filter['record.doi'], '10.1000/paper-1');
+  const edition = parseFeedQuery({ range: '7', year: '2025' }, now);
+  assert.equal(edition.filter.publishedYear, 2025);
+  assert.equal(edition.filter.publicationDate, undefined);
   assert.throws(() => parseFeedQuery({ venue: 'iccv', year: '2026' }, now), /odd-year/);
   assert.throws(() => parseFeedQuery({ venue: 'eccv', year: '2025' }, now), /even-year/);
   assert.throws(() => parseFeedQuery({ year: '2027' }, now), /edition/);
@@ -82,7 +97,7 @@ async function runDiscoveryRadarTests() {
   assert(!matchesAlert(accepted, { topic: 'crop disease' }));
   assert(!matchesAlert({ ...accepted, category: 'Computer Science' }, { topic: 'ICLR', venueId: 'iclr', category: 'Medicine' }), 'Venue follows must still respect the selected discipline');
   const originals = { find: DiscoveryPaper.find, findOne: DiscoveryPaper.findOne, create: DiscoveryPaper.create, update: DiscoveryPaper.updateOne, syncFind: DiscoverySync.find, syncLease: DiscoverySync.findOneAndUpdate, syncUpdate: DiscoverySync.updateOne, notify: Notification.findOneAndUpdate };
-  const chain = data => ({ sort() { return this; }, limit() { return this; }, select() { return this; }, lean: async () => data });
+  const chain = data => ({ sort() { return this; }, limit() { return this; }, maxTimeMS() { return this; }, select() { return this; }, lean: async () => data });
   try {
     let stored = null;
     DiscoveryPaper.findOne = () => chain(stored);

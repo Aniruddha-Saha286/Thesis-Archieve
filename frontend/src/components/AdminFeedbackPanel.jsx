@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import axios from 'axios';
 import { RefreshCw, Send, MessageSquare, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useSocket } from '../context/SocketContext';
+import SupportTranscript from './SupportTranscript';
 import { timeAgo } from '../utils/timeAgo';
 
 const CATEGORY_LABELS = {
@@ -157,33 +158,25 @@ export default function AdminFeedbackPanel({ onCountsChange }) {
                   </span>
                 </div>
 
-                <p className="text-[#2E2C28] leading-relaxed whitespace-pre-line break-words">{item.message}</p>
-
-                {item.adminReply && (
-                  <div className="bg-white border-l-4 border-emerald-500 pl-3 pr-2 py-2 space-y-0.5 text-xs">
-                    <div className="font-semibold text-emerald-900">
-                      Reply{item.repliedByName ? ` by ${item.repliedByName}` : ''}{item.repliedAt ? ` · ${timeAgo(item.repliedAt)}` : ''}
-                      {item.userSeenReply ? ' · seen by the user' : ' · not seen yet'}
-                    </div>
-                    <p className="text-[#1C1B18] leading-relaxed whitespace-pre-line break-words">{item.adminReply}</p>
-                  </div>
-                )}
+                <SupportTranscript item={item} forStaff />
+                {item.adminReply && <p className="text-xs text-[#605D55]">Latest team reply: {item.userSeenReply ? 'seen' : 'unread'}</p>}
 
                 <div className="space-y-2">
                   <label className="sr-only" htmlFor={`reply-${item._id}`}>Reply to {item.userName || 'the user'}</label>
                   <textarea
                     id={`reply-${item._id}`}
                     rows={2}
+                    disabled={item.status === 'closed'}
                     maxLength={2000}
                     value={draft}
                     onChange={(e) => setDrafts((prev) => ({ ...prev, [item._id]: e.target.value }))}
-                    placeholder={item.adminReply ? 'Write a new reply (replaces the one above)' : 'Write a reply to the user'}
+                    placeholder={item.status === 'closed' ? 'Reopen to reply' : 'Write a reply to the user'}
                     className="w-full bg-white border border-[#D5D1C7] px-3 py-2 text-sm text-[#1C1B18] rounded-sm focus:outline-none focus:border-[#1C1B18]"
                   />
                   <div className="flex items-center gap-2 flex-wrap">
                     <button
                       type="button"
-                      disabled={busy || draft.trim().length < 2}
+                      disabled={busy || item.status === 'closed' || draft.trim().length < 1}
                       onClick={() => update(item, { reply: draft.trim() }, 'Reply sent to the user.')}
                       className="min-h-[36px] px-3 py-1.5 bg-[#1C1B18] hover:bg-[#2E2C28] text-white rounded-sm text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                     >

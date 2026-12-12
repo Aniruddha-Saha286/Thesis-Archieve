@@ -98,7 +98,7 @@ function parseFeedQuery(raw = {}, now = new Date()) {
   const venue = scalar('venue'), provider = scalar('provider'), range = scalar('range') || 'year', mode = scalar('mode') || 'publication';
   if (venue && !VENUES.some(v => v.id === venue)) throw new Error('Choose a supported venue.');
   if (provider && !['CVF', 'JMLR', 'OpenReview', 'DBLP', 'arXiv'].includes(provider)) throw new Error('Choose a supported source.');
-  if (!['7', '30', '90', 'year'].includes(range) || !['publication', 'activity'].includes(mode)) throw new Error('Invalid time window.');
+  if (!['7', '30', '90', 'year', 'all'].includes(range) || !['publication', 'activity'].includes(mode)) throw new Error('Invalid time window.');
   const q = scalar('q').trim().slice(0, 150);
   const year = scalar('year'); if (year && !/^20\d{2}$/.test(year)) throw new Error('Invalid year.');
   if (year && (Number(year) > now.getUTCFullYear() || Number(year) < 2000)) throw new Error('Choose a published edition year.');
@@ -107,25 +107,40 @@ function parseFeedQuery(raw = {}, now = new Date()) {
   let cursor = null;
   if (raw.cursor) {
     try { cursor = JSON.parse(Buffer.from(scalar('cursor').slice(0, 1000), 'base64url').toString()); } catch { throw new Error('Invalid page cursor.'); }
-    if (cursor.f !== fingerprint || !/^[a-f0-9]{24}$/.test(cursor.id) || !Number.isFinite(Date.parse(cursor.at)) || !Number.isFinite(Date.parse(cursor.snapshot)) || Date.parse(cursor.snapshot) > now.getTime()) throw new Error('Invalid page cursor.');
+    if (!cursor || cursor.f !== fingerprint || !/^[a-f0-9]{24}$/.test(cursor.id) || !Number.isFinite(Date.parse(cursor.at)) || !Number.isFinite(Date.parse(cursor.snapshot)) || Date.parse(cursor.snapshot) > now.getTime()) throw new Error('Invalid page cursor.');
   }
   const snapshot = cursor ? new Date(cursor.snapshot) : now;
   const since = range === 'year' ? new Date(Date.UTC(snapshot.getUTCFullYear(), 0, 1)) : new Date(snapshot.getTime() - Number(range) * 86400000);
   const field = mode === 'activity' ? 'firstSeenAt' : 'publicationDate';
+  const byYear = mode === 'publication' && range === 'all' && !year;
   const filter = { firstSeenAt: { $lte: snapshot } };
-  if (venue) filter.venueId = venue;
+  const exactVenue = !venue && VENUES.find(item => item.id === q.toLowerCase() || item.label.toLowerCase() === q.toLowerCase());
+  if (venue || exactVenue) filter.venueId = venue || exactVenue.id;
   if (provider) filter.providers = provider;
   if (year) filter.publishedYear = Number(year);
-  if (q) filter.$text = { $search: q };
+  const doi = /^(?:https?:\/\/(?:dx\.)?doi\.org\/)?(10\.\d{4,9}\/\S+)$/i.exec(q);
+  if (doi) filter['record.doi'] = doi[1].toLowerCase();
+  else if (!exactVenue) {
+    const words = q.normalize('NFKC').match(/[\p{L}\p{N}\p{M}]+/gu);
+    if (words) filter.$text = { $search: words.join(' ') };
+    else if (q) filter._id = null;
+  }
   // The annual publication view includes year-only metadata; short windows require an exact day.
-  if (mode === 'publication' && range === 'year') filter.publishedYear = Number(year) || snapshot.getUTCFullYear();
-  else filter[field] = { ...(filter[field] || {}), $gte: since, $lte: snapshot };
+  if (mode === 'publication' && (year || range === 'year')) filter.publishedYear = Number(year) || snapshot.getUTCFullYear();
+  else if (range !== 'all') filter[field] = { ...(filter[field] || {}), $gte: since, $lte: snapshot };
   if (cursor) {
     const at = cursor.at === '1970-01-01T00:00:00.000Z' ? null : new Date(cursor.at);
-    filter.$and = [{ $or: [...(at ? [{ [field]: { $lt: at } }, { [field]: null }] : []), { [field]: at, _id: { $lt: cursor.id } }] }];
+    const after = [...(at ? [{ [field]: { $lt: at } }, { [field]: null }] : []), { [field]: at, _id: { $lt: cursor.id } }];
+    if (byYear) {
+      if (cursor.y !== null && !Number.isInteger(cursor.y)) throw new Error('Invalid page cursor.');
+      filter.$or = [
+        ...(cursor.y === null ? [] : [{ publishedYear: { $lt: cursor.y } }, { publishedYear: null }]),
+        { publishedYear: cursor.y, $or: after },
+      ];
+    } else filter.$and = [{ $or: after }];
   }
   const requestedLimit = Number(scalar('limit'));
-  return { filter, field, snapshot, fingerprint, q, mode, limit: Number.isFinite(requestedLimit) ? Math.max(1, Math.min(30, Math.floor(requestedLimit) || 12)) : 12 };
+  return { filter, field, byYear, range, snapshot, fingerprint, mode, limit: Number.isFinite(requestedLimit) ? Math.max(1, Math.min(30, Math.floor(requestedLimit) || 12)) : 12 };
 }
 function feedHealth(states, hasIndexedPapers, env = process.env, now = new Date()) {
   const configured = jobsFor(env, now);
@@ -146,7 +161,8 @@ function feedHealth(states, hasIndexedPapers, env = process.env, now = new Date(
 async function readFeed(raw) {
   const parsed = parseFeedQuery(raw);
   return cache.get(JSON.stringify(raw), async () => {
-    const docs = await DiscoveryPaper.find(parsed.filter).sort({ [parsed.field]: -1, _id: -1 }).limit(parsed.limit + 1).lean();
+    const sort = { ...(parsed.byYear ? { publishedYear: -1 } : {}), [parsed.field]: -1, _id: -1 };
+    const docs = await DiscoveryPaper.find(parsed.filter).sort(sort).limit(parsed.limit + 1).maxTimeMS(8000).lean();
     const [states, indexed] = await Promise.all([
       DiscoverySync.find({ key: { $in: jobsFor(process.env).map(j => j.key) } }).select('key status leaseUntil lastAttemptAt lastSuccessAt -_id').limit(100).lean(),
       DiscoveryPaper.findOne({}).select('_id').lean(),
@@ -154,8 +170,8 @@ async function readFeed(raw) {
     const availability = feedHealth(states, Boolean(indexed));
     const hasMore = docs.length > parsed.limit, page = docs.slice(0, parsed.limit), last = page.at(-1);
     return { records: page.map(d => ({ ...d.record, id: 'radar_' + d._id, _id: 'radar_' + d._id, isExternal: true, firstSeenAt: d.firstSeenAt, reviewLabel: statusLabel(d.record) })),
-      nextCursor: hasMore ? Buffer.from(JSON.stringify({ id: String(last._id), at: last[parsed.field]?.toISOString() || '1970-01-01T00:00:00.000Z', snapshot: parsed.snapshot.toISOString(), f: parsed.fingerprint })).toString('base64url') : null,
-      mode: parsed.mode, basis: parsed.mode === 'activity' ? 'Newly indexed records; this is discovery activity, not publication or popularity.' : parsed.filter.publishedYear && !(raw.range && raw.range !== 'year') ? `Publication year ${parsed.filter.publishedYear}, including year-only source dates. This does not mean all papers were published recently.` : 'Source publication dates. Short windows exclude records whose exact publication day is unknown.',
+      nextCursor: hasMore ? Buffer.from(JSON.stringify({ id: String(last._id), y: last.publishedYear ?? null, at: last[parsed.field]?.toISOString() || '1970-01-01T00:00:00.000Z', snapshot: parsed.snapshot.toISOString(), f: parsed.fingerprint })).toString('base64url') : null,
+      mode: parsed.mode, basis: parsed.mode === 'activity' ? 'Ordered by when papers were added to the index.' : parsed.filter.publishedYear ? `Publication year ${parsed.filter.publishedYear}, including papers with year-only dates.` : parsed.byYear ? 'All indexed years, newest first. Includes papers with year-only dates.' : 'Short windows include only papers with an exact publication date.',
       ...availability, venues: VENUES,
     };
   });

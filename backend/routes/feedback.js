@@ -23,8 +23,13 @@ const {
 } = require('../utils/feedbackFields');
 
 router.use(authenticateToken);
+router.use((_req, res, next) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  next();
+});
 
 const MY_FEEDBACK_LIMIT = 50;
+const MAX_REPLIES = 24;
 
 const MAX_ADMIN_RECIPIENTS = 10;
 
@@ -52,14 +57,14 @@ function sendEmailInBackground(label, start) {
   }
 }
 
-async function notifyStaffOfNewFeedback(feedback) {
+async function notifyStaffOfNewFeedback(feedback, followUp = false) {
   try {
     const label = FEEDBACK_CATEGORY_LABELS[feedback.category] || FEEDBACK_CATEGORY_LABELS.other;
     const sender = feedback.userName || feedback.userEmail || 'A user';
     const notifPayload = {
       type: 'feedback_new',
-      title: 'New feedback from a user',
-      message: `${sender} wrote (${label}): "${feedbackPreview(feedback.message)}"`,
+      title: followUp ? 'New support follow-up' : 'New feedback from a user',
+      message: followUp ? `${sender} followed up on a support conversation.` : `${sender} wrote (${label}): "${feedbackPreview(feedback.message)}"`,
       data: { feedbackId: String(feedback._id), category: feedback.category },
     };
 
@@ -143,12 +148,41 @@ router.post('/', feedbackSubmitLimiter, async (req, res) => {
 router.get('/mine', async (req, res) => {
   try {
     const feedback = await Feedback.find({ user: req.user._id })
-      .sort({ createdAt: -1 })
+      .sort({ updatedAt: -1 })
       .limit(MY_FEEDBACK_LIMIT);
     return res.json({ feedback });
   } catch (err) {
     console.error('[Feedback] Failed to retrieve own feedback:', err);
     return res.status(500).json({ message: 'Failed to load your messages.' });
+  }
+});
+
+function appendReply(feedback, sender, message) {
+  if (feedback.replies.length >= MAX_REPLIES) return false;
+  if (feedback.replies.length === 0 && feedback.adminReply) {
+    feedback.replies.push({ sender: 'staff', message: feedback.adminReply, sentAt: feedback.repliedAt || feedback.createdAt });
+  }
+  feedback.replies.push({ sender, message, sentAt: new Date() });
+  return true;
+}
+
+router.post('/:id/replies', feedbackSubmitLimiter, async (req, res) => {
+  if (!isValidId(req.params.id)) return res.status(404).json({ message: 'Conversation not found.' });
+  const cleaned = cleanFeedbackMessage(req.body?.message);
+  if (!cleaned.ok) return res.status(400).json({ message: cleaned.error });
+  try {
+    const [feedback] = await Feedback.find({ _id: req.params.id, user: req.user._id }).limit(1);
+    if (!feedback) return res.status(404).json({ message: 'Conversation not found.' });
+    if (feedback.status === 'closed') return res.status(409).json({ message: 'This conversation is closed. Start a new message if you still need help.' });
+    if (!appendReply(feedback, 'user', cleaned.value)) return res.status(409).json({ message: 'This conversation is full. Start a new message to continue.' });
+    feedback.status = 'new';
+    await feedback.save();
+    await notifyStaffOfNewFeedback(feedback, true);
+    return res.status(201).json({ feedback });
+  } catch (err) {
+    if (err.name === 'VersionError') return res.status(409).json({ message: 'This conversation changed. Refresh and try again.' });
+    console.error('[Feedback] Follow-up error:', err);
+    return res.status(500).json({ message: 'Could not send your reply.' });
   }
 });
 
@@ -165,7 +199,7 @@ router.get('/admin', requirePermission(PERMISSIONS.REPORTS_MODERATE), async (req
 
     const [feedback, total, ...statusTotals] = await Promise.all([
       Feedback.find(filter)
-        .sort({ createdAt: -1 })
+        .sort({ updatedAt: -1 })
         .skip((page - 1) * limit)
         .limit(limit),
       Feedback.countDocuments(filter),
@@ -223,6 +257,10 @@ router.put('/admin/:id', requirePermission(PERMISSIONS.REPORTS_MODERATE), adminA
     if (!feedback) return res.status(404).json({ message: 'Feedback not found.' });
 
     if (reply) {
+      if (feedback.status === 'closed' && (!hasStatus || body.status === 'closed')) {
+        return res.status(409).json({ message: 'Reopen this conversation before replying.' });
+      }
+      if (!appendReply(feedback, 'staff', reply.value)) return res.status(409).json({ message: 'This conversation has reached its reply limit.' });
       feedback.adminReply = reply.value;
       feedback.repliedBy = req.user._id;
       feedback.repliedByName = req.user.name || '';
@@ -254,6 +292,7 @@ router.put('/admin/:id', requirePermission(PERMISSIONS.REPORTS_MODERATE), adminA
       feedback,
     });
   } catch (err) {
+    if (err.name === 'VersionError') return res.status(409).json({ message: 'This conversation changed. Refresh and try again.' });
     console.error('[Feedback] Update error:', err);
     return res.status(500).json({ message: 'Failed to update feedback.' });
   }
@@ -266,8 +305,11 @@ router.put('/:id/seen', async (req, res) => {
       return res.status(404).json({ message: 'Feedback not found.' });
     }
 
+    const filter = { _id: req.params.id, user: req.user._id };
+    const seenAt = req.body?.repliedAt;
+    if (typeof seenAt === 'string' && Number.isFinite(Date.parse(seenAt))) filter.repliedAt = new Date(seenAt);
     const feedback = await Feedback.findOneAndUpdate(
-      { _id: req.params.id, user: req.user._id },
+      filter,
       { userSeenReply: true },
       { returnDocument: 'after', timestamps: false }
     );

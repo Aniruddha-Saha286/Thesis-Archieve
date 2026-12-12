@@ -77,6 +77,42 @@ test('roadmap failure offers retry without implying a saved plan', async ({ page
   await expect(page.getByRole('button', { name: 'Retry loading roadmap' })).toBeVisible();
 });
 
+test('mobile Support Inbox preserves staff replies while sending a follow-up', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 820 });
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+  const createdAt = new Date().toISOString();
+  const thread = { _id: 'support-fixture', category: 'question', message: 'Where can I save this paper?',
+    createdAt, status: 'answered', adminReply: 'Use the bookmark button.', repliedAt: createdAt };
+  await page.route('**/api/feedback/**', async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/mine')) await route.fulfill({ json: { feedback: [thread] } });
+    else if (path.endsWith('/seen')) await route.fulfill({ json: {} });
+    else if (path.endsWith('/replies')) {
+      const { message } = route.request().postDataJSON();
+      expect(message).toBe('I found it, thank you.');
+      await route.fulfill({ status: 201, json: { feedback: { ...thread, status: 'new', replies: [
+        { sender: 'staff', message: thread.adminReply, sentAt: createdAt },
+        { sender: 'user', message, sentAt: createdAt },
+      ] } } });
+    }
+  });
+  await page.goto('/');
+  await expect(page.getByRole('combobox', { name: 'Search research papers' })).toBeVisible();
+  await page.getByRole('button', { name: 'Open Support Inbox' }).click();
+  const inbox = page.getByRole('dialog', { name: 'Support Inbox' });
+  await expect(inbox).toHaveCSS('animation-name', 'none');
+  await inbox.getByRole('button', { name: /Where can I save this paper/ }).click();
+  await expect(inbox.getByText(thread.adminReply)).toBeVisible();
+  await inbox.getByLabel('Your reply').fill('I found it, thank you.');
+  await inbox.getByRole('button', { name: 'Send reply' }).click();
+  await expect(inbox.getByText('I found it, thank you.', { exact: true })).toBeVisible();
+  await expect(inbox.getByText(thread.adminReply)).toBeVisible();
+  await expect(inbox.getByRole('heading', { name: 'Question' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(inbox).not.toBeVisible();
+});
+
 test('navigation and dialogs honor a change in motion preference', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ reducedMotion: 'no-preference' });

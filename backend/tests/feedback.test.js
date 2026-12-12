@@ -185,8 +185,9 @@ async function runFeedbackTests() {
     fakeQuery((state) => {
       failIfAsked();
       let rows = db.feedback.filter((doc) => matches(doc, filter));
-      if (state.sort && state.sort.createdAt === -1) {
-        rows = rows.slice().sort((a, b) => b.createdAt - a.createdAt);
+      const sortField = state.sort?.updatedAt === -1 ? 'updatedAt' : state.sort?.createdAt === -1 ? 'createdAt' : null;
+      if (sortField) {
+        rows = rows.slice().sort((a, b) => b[sortField] - a[sortField]);
       }
       rows = rows.slice(state.skip || 0);
       if (state.limit != null) rows = rows.slice(0, state.limit);
@@ -717,13 +718,13 @@ async function runFeedbackTests() {
 
     console.log('--- 4. Who may use the endpoints ---');
 
-    await test('The router loads as an Express router and declares exactly the five endpoints', () => {
+    await test('The router declares the support endpoints', () => {
       assert.strictEqual(typeof feedbackRouter, 'function');
       assert.strictEqual(typeof feedbackRouter.handle, 'function');
       const declared = feedbackRouter.stack
         .filter((layer) => layer.route)
         .map((layer) => `${Object.keys(layer.route.methods)[0].toUpperCase()} ${layer.route.path}`);
-      assert.deepStrictEqual(declared, ['POST /', 'GET /mine', 'GET /admin', 'PUT /admin/:id', 'PUT /:id/seen']);
+      assert.deepStrictEqual(declared, ['POST /', 'GET /mine', 'POST /:id/replies', 'GET /admin', 'PUT /admin/:id', 'PUT /:id/seen']);
       assert.strictEqual(feedbackRouter.stack[0].route, undefined);
       assert.strictEqual(feedbackRouter.stack[0].name, 'authenticateToken');
     });
@@ -733,6 +734,7 @@ async function runFeedbackTests() {
       const id = String(newId());
       const requests = [
         ['POST', '/', { message: 'A perfectly fine message.' }],
+        ['POST', `/${id}/replies`, { message: 'A follow-up to a message.' }],
         ['GET', '/mine'],
         ['PUT', `/${id}/seen`],
         ['GET', '/admin'],
@@ -1580,6 +1582,17 @@ async function runFeedbackTests() {
 
       const mineAgain = await call('GET', '/mine', { as: writer });
       assert.strictEqual(mineAgain.body.feedback[0].userSeenReply, true);
+
+      const followUpPath = `/${id}/replies`;
+      assert.equal((await call('POST', followUpPath, { as: people.student, body: { message: 'Another account' } })).statusCode, 404);
+      const followUp = await call('POST', followUpPath, { as: writer, body: { message: 'Where can I check?', sender: 'staff' } });
+      assert.equal(followUp.statusCode, 201);
+      assert.equal(followUp.body.feedback.status, 'new');
+      assert.deepEqual(followUp.body.feedback.replies.map(reply => reply.sender), ['staff', 'user']);
+      const lastReply = await call('PUT', `/admin/${id}`, { as: people.reportsEditor, body: { reply: 'Check your account page.', status: 'closed' }, ip: '10.8.8.8' });
+      assert.equal(lastReply.statusCode, 200);
+      assert.equal(lastReply.body.feedback.replies.length, 3);
+      assert.equal((await call('POST', followUpPath, { as: writer, body: { message: 'After closing' } })).statusCode, 409);
 
       assert.deepStrictEqual((await call('DELETE', `/${id}`, { as: writer })).body, { unmatched: true });
       assert.deepStrictEqual((await call('GET', `/${id}`, { as: writer })).body, { unmatched: true });
