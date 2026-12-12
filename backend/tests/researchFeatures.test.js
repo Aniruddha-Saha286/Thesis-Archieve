@@ -88,7 +88,8 @@ async function runSharingRouteTests() {
     User.findById = id => ({ select: async () => String(id) === String(owner._id) ? owner : other });
     User.findOne = query => ({ select: async () => owner.collections[0].shareToken === query['collections.shareToken'] ? owner : null });
     User.updateOne = async (query, update) => { assert.equal(String(query._id), String(owner._id)); if (update.$set) owner.collections[0].shareToken = update.$set['collections.$.shareToken']; else owner.collections[0].shareToken = undefined; return { matchedCount: 1 }; };
-    entitlement.getEffectiveEntitlements = async () => ({ plan: 'free', quotas: { canUsePaperSummarizer: false } });
+    let premium = false;
+    entitlement.getEffectiveEntitlements = async () => ({ plan: premium ? 'premium' : 'free', quotas: { canUsePaperSummarizer: premium } });
     PaperSummary.find = () => { throw new Error('Free accounts must not receive premium cached analysis'); };
     Thesis.find = query => { assert.equal(query.status, 'approved'); return { select: () => ({ limit: () => ({ lean: async () => [{ title: 'Approved title' }] }) }) }; };
     Thesis.aggregate = async pipeline => { assert.equal(pipeline[0].$match.status, 'approved'); return []; };
@@ -104,6 +105,15 @@ async function runSharingRouteTests() {
     assert.equal((await request(port, 'DELETE', sharePath, undefined, token)).status, 200); assert.equal((await request(port, 'GET', publicPath)).status, 404);
     const matrix = await request(port, 'POST', '/api/research/matrix', { papers: [{ paperId: 'paper-one' }] }, token);
     assert.equal(matrix.status, 200); assert.equal(matrix.body.rows[0].notes, 'SECRET NOTE'); assert.equal(matrix.body.rows[0].methodology, 'Not extracted');
+    premium = true;
+    PaperSummary.find = filter => {
+      assert.equal(filter.owner, String(other._id));
+      return { sort: () => ({ limit: () => ({ lean: async () => [] }) }) };
+    };
+    const otherMatrix = await request(port, 'POST', '/api/research/matrix', { papers: [{ paperId: 'paper-one' }] }, otherToken);
+    assert.equal(otherMatrix.status, 200);
+    assert.equal(otherMatrix.body.rows[0].methodology, 'Not extracted');
+    assert(!JSON.stringify(otherMatrix.body).includes('SECRET NOTE'));
     assert.equal((await request(port, 'POST', '/api/research/matrix', { papers: Array(11).fill({ paperId: 'one' }) }, token)).status, 400);
     assert.equal((await request(port, 'GET', '/api/research/suggestions?q=Approved')).body.suggestions[0], 'Approved title');
   } finally {

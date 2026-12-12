@@ -44,6 +44,25 @@
 }
 .research-header nav button { min-height: 40px; }
 .research-header nav { gap: 4px; }
+html { scrollbar-gutter: stable; }
+::selection { background: #c9e1d5; color: #132e23; }
+.dark ::selection { background: #365a49; color: #f3f8f5; }
+.research-header { box-shadow: 0 2px 12px #182e2409; }
+.motion-overlay { overscroll-behavior: contain; }
+.motion-overlay > :where(.shadow-2xl) {
+  border-radius: 16px;
+  box-shadow: 0 16px 56px #101c1930;
+}
+@media (hover: hover) {
+  .research-header nav button:not([aria-current="page"]):hover {
+    background: #e9efe9;
+    color: #294a39;
+  }
+  .dark .research-header nav button:not([aria-current="page"]):hover {
+    background: #27332b;
+    color: #dbeadd;
+  }
+}
 /* Anchor the mobile inbox to the viewport, preventing header or bottom navigation overlap. */
 .notification-panel { max-height: min(36rem, calc(100dvh - 6rem)); overflow-wrap: anywhere; }
 @media (max-width: 639px) {

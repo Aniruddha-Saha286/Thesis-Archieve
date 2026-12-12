@@ -301,6 +301,7 @@ function emitThesisCreated(thesis) {
 
 function emitThesisUpdated(thesis) {
   if (!io) return;
+  if (thesis.status !== 'approved' && !(thesis.status == null && thesis.isApproved === true)) return;
   io.emit('thesis:updated', {
     id: String(thesis._id || thesis.id),
     title: thesis.title,

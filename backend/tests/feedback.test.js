@@ -88,6 +88,7 @@ async function runFeedbackTests() {
 
   setEnv('NODE_ENV', 'test');
   setEnv('OFFLINE_MODE', 'true');
+  setEnv('ADMIN_NOTIFICATION_EMAIL', 'reviewer@example.edu');
   setEnv('JWT_SECRET', 'feedback-test-only-secret');
 
   const newId = () => new mongoose.Types.ObjectId();

@@ -4,42 +4,44 @@ import axios from 'axios';
 import { X, RefreshCw, AlertCircle, ExternalLink, FileText, Shield } from 'lucide-react';
 
 export default function DocumentViewerModal({ isOpen, onClose, studentId, studentName }) {
-  useEscapeToClose(onClose, isOpen);
+  if (!isOpen || !studentId) return null;
+  return <StudentDocument key={studentId} onClose={onClose} studentId={studentId} studentName={studentName} />;
+}
+
+function StudentDocument({ onClose, studentId, studentName }) {
+  useEscapeToClose(onClose, true);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [documentUrl, setDocumentUrl] = useState('');
+  const [isPdf, setIsPdf] = useState(false);
   const [expiresIn, setExpiresIn] = useState(600);
 
-  const fetchSignedDocument = async () => {
-    try {
-      setLoading(true);
-      setError('');
-      const res = await axios.get(`/api/admin/students/${studentId}/document`);
-      setDocumentUrl(res.data.documentUrl);
-      setExpiresIn(res.data.expiresInSeconds || 600);
-    } catch (err) {
-      console.error('Error loading signed document:', err);
-      setError(
-        err.response?.data?.message ||
-        'Failed to load verification document. The URL may have expired or access was denied.'
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
-
+  const [attempt, setAttempt] = useState(0);
+  const fetchSignedDocument = () => setAttempt(value => value + 1);
   useEffect(() => {
-    if (isOpen && studentId) {
-      fetchSignedDocument();
-    } else {
-      setDocumentUrl('');
-      setError('');
+    const controller = new AbortController();
+    async function load() {
+      try {
+        setLoading(true);
+        setError('');
+        const res = await axios.get(`/api/admin/students/${studentId}/document`, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        setDocumentUrl(res.data.documentUrl);
+        setIsPdf(res.data.format === 'pdf' || /\.pdf|\/raw\//i.test(res.data.documentUrl));
+        setExpiresIn(res.data.expiresInSeconds || 600);
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        setError(
+          err.response?.data?.message ||
+          'Failed to load verification document. The URL may have expired or access was denied.'
+        );
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
     }
-  }, [isOpen, studentId]);
-
-  if (!isOpen) return null;
-
-  const isPdf = Boolean(documentUrl && (documentUrl.toLowerCase().includes('.pdf') || documentUrl.toLowerCase().includes('/raw/')));
+    load();
+    return () => controller.abort();
+  }, [studentId, attempt]);
 
   return (
     <div className="motion-overlay fixed inset-0 z-50 overflow-hidden flex items-center justify-center p-4">

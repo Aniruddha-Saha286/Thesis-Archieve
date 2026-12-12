@@ -369,7 +369,7 @@ router.post('/payments', async (req, res) => {
   try {
     const { orderId, trxId, senderNumber, paymentDateTime, receiptUrl } = req.body;
 
-    if (!orderId || !trxId || !trxId.trim()) {
+    if (typeof orderId !== 'string' || !/^[a-f\d]{24}$/i.test(orderId) || typeof trxId !== 'string' || !trxId.trim()) {
       return res.status(400).json({ message: 'Order reference and bKash Transaction ID (TrxID) are required.' });
     }
 

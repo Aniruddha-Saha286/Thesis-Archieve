@@ -904,6 +904,9 @@ router.post('/:id/upvote', authenticateToken, async (req, res) => {
       });
     }
 
+    if (thesis.status !== 'approved' && !thesis.isApproved) {
+      return res.status(404).json({ message: 'Scholarly publication not found in archive.' });
+    }
     const userIdStr = req.user._id.toString();
     const alreadyUpvoted = (thesis.upvotedBy || []).some(
       (uid) => (uid?._id ? uid._id.toString() : uid.toString()) === userIdStr

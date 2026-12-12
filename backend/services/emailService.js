@@ -49,7 +49,7 @@ function getAdminNotificationEmail() {
   if (primaryAdmin && isValidEmail(primaryAdmin)) {
     return primaryAdmin;
   }
-  return 'sahaaniruddha2004@gmail.com';
+  return null;
 }
 
 function getTransporter() {
@@ -91,7 +91,7 @@ async function sendEmail({ to, subject, html, text }) {
       return { success: false, reason: 'MISSING_SUBJECT' };
     }
 
-    const fromAddress = process.env.EMAIL_FROM || `"The Thesis Archive" <${getAdminNotificationEmail()}>`;
+    const fromAddress = process.env.EMAIL_FROM || process.env.SMTP_USER;
 
     const mailOptions = {
       from: fromAddress,
@@ -102,7 +102,7 @@ async function sendEmail({ to, subject, html, text }) {
     };
 
     if (isMockMode()) {
-      sentEmails.push({
+      if (process.env.NODE_ENV === 'test') sentEmails.push({
         ...mailOptions,
         sentAt: new Date(),
         mocked: true,
@@ -121,7 +121,7 @@ async function sendEmail({ to, subject, html, text }) {
 
     const transport = getTransporter();
     if (!transport) {
-      sentEmails.push({
+      if (process.env.NODE_ENV === 'test') sentEmails.push({
         ...mailOptions,
         sentAt: new Date(),
         mocked: true,
@@ -232,7 +232,7 @@ function buildHtmlTemplate({ badgeLabel, badgeBg = '#FEF3C7', badgeColor = '#924
 }
 
 
-async function notifyAdminNewVerification({ studentName, studentEmail, university, degreeProgram, studentId, documentRef }) {
+async function notifyAdminNewVerification({ studentName, studentEmail, university, degreeProgram, studentId }) {
   const adminEmail = getAdminNotificationEmail();
   const subject = `[Action Required] Student Verification Request — ${studentName || studentEmail}`;
 
@@ -248,7 +248,7 @@ async function notifyAdminNewVerification({ studentName, studentEmail, universit
       { label: 'University / Institution', value: university || 'Pending submission' },
       { label: 'Degree Program', value: degreeProgram || 'B.Sc. Undergraduate Thesis' },
       { label: 'Student ID Number', value: studentId || 'Not provided' },
-      { label: 'Credential Document', value: documentRef ? `Stored in Secure Vault (Ref: ${documentRef})` : 'ID Card Attached' },
+      { label: 'Credential Document', value: 'View in the staff portal' },
       { label: 'Submission Timestamp', value: formatDhakaDateTime(new Date()) },
     ],
     footerNote: 'Please log in to the Administrative Management Portal to inspect the credential document and either approve or decline student privileges.',
@@ -264,7 +264,7 @@ A student researcher has submitted identity credentials for verification:
 - University: ${university || 'Pending submission'}
 - Degree Program: ${degreeProgram || 'B.Sc. Undergraduate Thesis'}
 - Student ID: ${studentId || 'Not provided'}
-- Credential Document: ${documentRef ? `Ref: ${documentRef}` : 'ID Card Proof'}
+- Credential Document: View in the staff portal
 - Timestamp: ${formatDhakaDateTime(new Date())}
 
 Log in to the Admin Portal to review and approve.

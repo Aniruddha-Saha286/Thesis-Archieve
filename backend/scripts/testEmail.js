@@ -17,7 +17,7 @@ async function testEmailDelivery() {
   const smtpSecure = process.env.SMTP_SECURE === 'true' || smtpPort === 465;
   const smtpUser = process.env.SMTP_USER;
   const smtpPass = process.env.SMTP_PASS;
-  const adminEmail = process.env.PRIMARY_ADMIN_GOOGLE_EMAIL || 'sahaaniruddha2004@gmail.com';
+  const adminEmail = require('../services/emailService').getAdminNotificationEmail();
   const targetRecipient = process.argv[2] || adminEmail;
 
   console.log('Configuration Inspection:');

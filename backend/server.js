@@ -79,7 +79,10 @@ const { isAllowedOrigin } = require('./utils/allowedOrigins');
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
-  res.setHeader('X-XSS-Protection', '1; mode=block');
+  res.setHeader('X-XSS-Protection', '0');
+  if (req.headers.authorization || req.path.startsWith('/api/auth/')) {
+    res.setHeader('Cache-Control', 'private, no-store');
+  }
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
@@ -88,7 +91,7 @@ app.use((req, res, next) => {
   }
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; script-src 'self' 'unsafe-inline' https://accounts.google.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://accounts.google.com https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: https: blob:; connect-src 'self' http://localhost:5000 http://localhost:5173 ws://localhost:5000 ws://localhost:5173 https://api.openalex.org https://api.crossref.org https://api.datacite.org https://zenodo.org https://accounts.google.com; frame-src https://accounts.google.com;"
+    "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
   );
   next();
 });

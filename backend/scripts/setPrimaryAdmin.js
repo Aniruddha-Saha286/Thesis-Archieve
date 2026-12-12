@@ -9,7 +9,8 @@ require('dotenv').config({ path: path.join(__dirname, '../.env') });
 const User = require('../models/User');
 
 async function setPrimaryAdmin() {
-  const targetAdminEmail = (process.env.PRIMARY_ADMIN_GOOGLE_EMAIL || 'sahaaniruddha2004@gmail.com').trim().toLowerCase();
+  const targetAdminEmail = require('../services/googleIdentityService').getValidatedPrimaryAdminEmail();
+  if (!targetAdminEmail) throw new Error('Set PRIMARY_ADMIN_GOOGLE_EMAIL before assigning the administrator.');
 
   console.log(`Setting sole administrator privileges for: [${targetAdminEmail}]...`);
 

@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 
 const paperSummarySchema = new mongoose.Schema(
   {
+    owner: { type: String, index: true },
     paperId: {
       type: String,
       required: true,

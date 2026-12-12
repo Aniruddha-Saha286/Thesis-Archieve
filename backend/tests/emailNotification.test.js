@@ -49,14 +49,14 @@ async function runEmailNotificationTests() {
     }
   });
 
-  await test('Fails closed to fallback if primary admin email is placeholder or missing', () => {
+  await test('Skips admin delivery if primary admin email is placeholder or missing', () => {
     const originalAdmin = process.env.PRIMARY_ADMIN_GOOGLE_EMAIL;
     const originalNotif = process.env.ADMIN_NOTIFICATION_EMAIL;
     try {
       delete process.env.ADMIN_NOTIFICATION_EMAIL;
       process.env.PRIMARY_ADMIN_GOOGLE_EMAIL = '—';
       const resolved = emailService.getAdminNotificationEmail();
-      assert.strictEqual(resolved, 'sahaaniruddha2004@gmail.com');
+      assert.strictEqual(resolved, null);
     } finally {
       process.env.PRIMARY_ADMIN_GOOGLE_EMAIL = originalAdmin;
       if (originalNotif) process.env.ADMIN_NOTIFICATION_EMAIL = originalNotif;
@@ -94,6 +94,8 @@ async function runEmailNotificationTests() {
     assert.strictEqual(sent[0].subject, 'Test Academic Subject');
   });
 
+  const savedRecipient = process.env.ADMIN_NOTIFICATION_EMAIL;
+  process.env.ADMIN_NOTIFICATION_EMAIL = 'reviewer@example.edu';
   console.log('--- 4. Admin Email Triggers ---');
 
   await test('Trigger: notifyAdminNewVerification dispatches complete student dossier to admin', async () => {
@@ -115,7 +117,7 @@ async function runEmailNotificationTests() {
     assert(email.subject.includes('Tasnim Ahmed'), 'Subject must mention student name');
     assert(email.html.includes('BUET'), 'HTML must include university');
     assert(email.html.includes('1905001'), 'HTML must include student ID');
-    assert(email.html.includes('thesis_vault/student_ids/buet_id_1905001'), 'HTML must include document ref');
+    assert(!email.html.includes('thesis_vault/student_ids/') && !email.text.includes('thesis_vault/student_ids/'));
     assert(email.text.includes('1905001'), 'Plaintext must include student ID');
   });
 
@@ -371,6 +373,8 @@ async function runEmailNotificationTests() {
   });
 
   console.log('\n===============================================================');
+  if (savedRecipient === undefined) delete process.env.ADMIN_NOTIFICATION_EMAIL;
+  else process.env.ADMIN_NOTIFICATION_EMAIL = savedRecipient;
   console.log(`  ALL ${passed}/${passed} EMAIL NOTIFICATION TESTS PASSED (100% OK)`);
   console.log('===============================================================\n');
 }

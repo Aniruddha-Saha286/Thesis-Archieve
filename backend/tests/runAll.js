@@ -43,6 +43,7 @@ async function main() {
 
   try {
     runSecurityTests();
+    await require('./studentDocumentStorage.test').runDocumentSecurityTests();
     await runMongoOperatorTests();
     console.log('');
     runScholarlyRecordTests();
@@ -108,7 +109,7 @@ async function main() {
     console.log('\n===============================================================');
     console.log('  ALL 35 DETERMINISTIC TEST SUITES PASSED');
     console.log('===============================================================');
-    process.exit(0);
+    process.exit(process.exitCode || 0);
   } catch (err) {
     console.error('\n✗ TEST FAILURE ENCOUNTERED:');
     console.error(err.message);

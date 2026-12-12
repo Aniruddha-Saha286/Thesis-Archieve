@@ -64,7 +64,7 @@ router.post('/matrix', authenticateToken, async (req, res) => {
     const ids = selections.map(p => p.paperId);
     const cleanDoi = value => typeof value === 'string' ? value.replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '').trim().toLowerCase().slice(0, 200) : '';
     const dois = selections.map(p => cleanDoi(user?.savedPapers.find(s => s.paperId === p.paperId)?.doi || p.doi)).filter(Boolean);
-    const summaries = canReadAnalysis ? await PaperSummary.find({ $or: [{ paperId: { $in: ids } }, { doi: { $in: dois } }], language: 'en' }).sort({ generatedAt: -1 }).limit(100).lean() : [];
+    const summaries = canReadAnalysis ? await PaperSummary.find({ owner: String(req.user._id), $or: [{ paperId: { $in: ids } }, { doi: { $in: dois } }], language: 'en' }).sort({ generatedAt: -1 }).limit(100).lean() : [];
     const rows = selections.map(selection => {
       const saved = user?.savedPapers.find(p => p.paperId === selection.paperId);
       // A comparison can contain unsaved public metadata. Personal notes only come from this user's library.

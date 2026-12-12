@@ -37,6 +37,7 @@ const {
 } = require('../services/googleIdentityService');
 const emailService = require('../services/emailService');
 const { escapeRegex } = require('../utils/escapeRegex');
+const studentDocs = require('../services/studentDocumentStorage');
 const cloudinary = require('cloudinary').v2;
 
 const hasCloudinary = Boolean(
@@ -182,29 +183,9 @@ router.get('/students/:id/document', requirePermission(PERMISSIONS.DOCUMENTS_VIE
       return res.status(404).json({ message: 'No verification document found for this student.' });
     }
 
-    let documentUrl = student.idCardProof;
-    const isDirectHttp = documentUrl.startsWith('http://') || documentUrl.startsWith('https://');
-
-    if (!isDirectHttp && hasCloudinary) {
-      const isPdf = student.idCardProof.endsWith('.pdf');
-      const resourceType = isPdf ? 'raw' : 'image';
-
-      documentUrl = cloudinary.url(student.idCardProof, {
-        secure: true,
-        resource_type: resourceType,
-        sign_url: true,
-        expires_at: Math.floor(Date.now() / 1000) + 600,
-      });
-    } else if (isDirectHttp) {
-      const parsed = new URL(documentUrl);
-      const isTrustedCloud = parsed.hostname.endsWith('cloudinary.com') ||
-        parsed.hostname.endsWith('res.cloudinary.com') ||
-        parsed.hostname === 'localhost' ||
-        parsed.hostname === '127.0.0.1';
-      if (!isTrustedCloud) {
-        return res.status(403).json({ message: 'Stored document reference points to an unauthorized host.' });
-      }
-    }
+    if (!hasCloudinary) return res.status(503).json({ message: 'Document storage is unavailable.' });
+    const document = await studentDocs.viewDocument(student.idCardProof);
+    if (!document) return res.status(409).json({ message: 'This older credential needs a storage review before it can be viewed.' });
 
     res.setHeader('Cache-Control', 'private, no-store, max-age=0');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -219,13 +200,12 @@ router.get('/students/:id/document', requirePermission(PERMISSIONS.DOCUMENTS_VIE
     });
 
     if (req.query.redirect === 'true') {
-      return res.redirect(documentUrl);
+      return res.redirect(document.documentUrl);
     }
 
     return res.json({
       studentId: student._id,
-      documentUrl,
-      expiresInSeconds: 600,
+      ...document,
     });
   } catch (err) {
     console.error('Error fetching student document:', err);

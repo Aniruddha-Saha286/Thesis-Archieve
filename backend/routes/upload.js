@@ -1,4 +1,5 @@
 const express = require('express');
+const studentDocs = require('../services/studentDocumentStorage');
 const router = express.Router();
 const multer = require('multer');
 const cloudinary = require('cloudinary').v2;
@@ -29,9 +30,9 @@ if (hasCloudinary) {
 function validateMagicBytes(buffer, claimedMime) {
   if (!buffer || buffer.length < 4) return false;
 
-  const isJpeg = buffer[0] === 0xFF && buffer[1] === 0xD8;
-  const isPng = buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4E && buffer[3] === 0x47;
-  const isPdf = buffer[0] === 0x25 && buffer[1] === 0x50 && buffer[2] === 0x44 && buffer[3] === 0x46;
+  const isJpeg = buffer[0] === 0xFF && buffer[1] === 0xD8 && buffer[2] === 0xFF;
+  const isPng = buffer.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'));
+  const isPdf = thesisFileStorage.looksLikePdf(buffer);
   const isWebp =
     buffer.length >= 12 &&
     buffer[0] === 0x52 && buffer[1] === 0x49 && buffer[2] === 0x46 && buffer[3] === 0x46 &&
@@ -50,7 +51,7 @@ const ALLOWED_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'applica
 const storage = multer.memoryStorage();
 const upload = multer({
   storage,
-  limits: { fileSize: 10 * 1024 * 1024 },
+  limits: { fileSize: 10 * 1024 * 1024, files: 1, fields: 0, parts: 2 },
   fileFilter: (req, file, cb) => {
     if (ALLOWED_MIMES.has(file.mimetype)) {
       cb(null, true);
@@ -90,10 +91,7 @@ router.post('/id-card', authenticateToken, uploadLimiter, upload.single('idCard'
     try {
       const uploadPromise = new Promise((resolve, reject) => {
         const uploadStream = cloudinary.uploader.upload_stream(
-          {
-            folder: 'thesis_vault/student_ids',
-            resource_type: req.file.mimetype === 'application/pdf' ? 'raw' : 'image',
-          },
+          studentDocs.uploadOptions(req.file.mimetype),
           (error, result) => {
             if (error) return reject(error);
             resolve(result);
@@ -112,59 +110,65 @@ router.post('/id-card', authenticateToken, uploadLimiter, upload.single('idCard'
       });
     }
 
-    const updatedStudent = await User.findByIdAndUpdate(
+    const previousStudent = await User.findByIdAndUpdate(
       req.user._id,
       { idCardProof: documentRef },
-      { new: true }
+      { new: false }
     );
 
-    if (updatedStudent) {
-      emitStudentProfileUpdated(updatedStudent);
-
-      try {
-        const adminUser = await User.findOne({ role: 'admin' });
-        const notifPayload = {
-          type: 'verification_request',
-          title: 'Student Verification Requested',
-          message: `${updatedStudent.name} (${updatedStudent.email}) submitted credential documents for identity review.`,
-        };
-        if (adminUser) {
-          const adminNotif = new Notification({
-            user: adminUser._id,
-            ...notifPayload,
-          });
-          await adminNotif.save();
-          emitToUser(String(adminUser._id), 'notification:new', adminNotif);
-        }
-        emitToAdmins('notification:new', notifPayload);
-      } catch (notifErr) {
-        console.error('[Upload] In-app notification error:', notifErr.message);
-      }
-
-      emailService.notifyAdminNewVerification({
-        studentName: updatedStudent.name,
-        studentEmail: updatedStudent.email,
-        university: updatedStudent.university,
-        degreeProgram: updatedStudent.degreeProgram,
-        studentId: updatedStudent.studentId,
-        documentRef,
-      }).catch((err) => console.error('[EmailService] Verification request notification error:', err.message));
-
-      emailService.notifyUserVerificationRequested({
-        userEmail: updatedStudent.email,
-        userName: updatedStudent.name,
-        university: updatedStudent.university,
-        degreeProgram: updatedStudent.degreeProgram,
-        studentId: updatedStudent.studentId,
-      }).catch((err) => console.error('[EmailService] User verification receipt error:', err.message));
+    if (!previousStudent) {
+      await studentDocs.removeDocument(documentRef);
+      return res.status(404).json({ message: 'Student account no longer exists.' });
     }
+    if (previousStudent.idCardProof) {
+      await studentDocs.removeDocument(previousStudent.idCardProof).catch(() => console.error('Prior student credential requires storage cleanup.'));
+    }
+    const updatedStudent = previousStudent;
+    updatedStudent.idCardProof = documentRef;
+    emitStudentProfileUpdated(updatedStudent);
+
+    try {
+      const adminUser = await User.findOne({ role: 'admin' });
+      const notifPayload = {
+        type: 'verification_request',
+        title: 'Student Verification Requested',
+        message: `${updatedStudent.name} (${updatedStudent.email}) submitted credential documents for identity review.`,
+      };
+      if (adminUser) {
+        const adminNotif = new Notification({
+          user: adminUser._id,
+          ...notifPayload,
+        });
+        await adminNotif.save();
+        emitToUser(String(adminUser._id), 'notification:new', adminNotif);
+      }
+      emitToAdmins('notification:new', notifPayload);
+    } catch (notifErr) {
+      console.error('[Upload] In-app notification error:', notifErr.message);
+    }
+
+    emailService.notifyAdminNewVerification({
+      studentName: updatedStudent.name,
+      studentEmail: updatedStudent.email,
+      university: updatedStudent.university,
+      degreeProgram: updatedStudent.degreeProgram,
+      studentId: updatedStudent.studentId,
+    }).catch((err) => console.error('[EmailService] Verification request notification error:', err.message));
+
+    emailService.notifyUserVerificationRequested({
+      userEmail: updatedStudent.email,
+      userName: updatedStudent.name,
+      university: updatedStudent.university,
+      degreeProgram: updatedStudent.degreeProgram,
+      studentId: updatedStudent.studentId,
+    }).catch((err) => console.error('[EmailService] User verification receipt error:', err.message));
 
     await AuditEvent.create({
       actor: req.user._id,
       action: 'DOCUMENT_UPLOADED',
       targetType: 'User',
       targetId: String(req.user._id),
-      metadata: { documentRef, mimeType: req.file.mimetype, sizeBytes: req.file.size },
+      metadata: { mimeType: req.file.mimetype, sizeBytes: req.file.size },
       ipAddress: req.ip || '',
     });
 
@@ -184,24 +188,18 @@ router.delete('/id-card', authenticateToken, async (req, res) => {
     if (!user) return res.status(404).json({ message: 'User not found.' });
 
     const oldRef = user.idCardProof;
-    if (oldRef && hasCloudinary && !oldRef.startsWith('data:') && !oldRef.startsWith('http')) {
-      try {
-        const isPdf = oldRef.endsWith('.pdf');
-        await cloudinary.uploader.destroy(oldRef, { resource_type: isPdf ? 'raw' : 'image' });
-      } catch (cloudErr) {
-        console.warn('Failed to delete Cloudinary asset:', cloudErr.message);
-      }
+    if (oldRef) {
+      if (!hasCloudinary) return res.status(503).json({ message: 'Document storage is unavailable.' });
+      await studentDocs.removeDocument(oldRef);
+      await User.updateOne({ _id: user._id, idCardProof: oldRef }, { $set: { idCardProof: '' } });
     }
-
-    user.idCardProof = '';
-    await user.save();
 
     await AuditEvent.create({
       actor: req.user._id,
       action: 'DOCUMENT_DELETED',
       targetType: 'User',
       targetId: String(req.user._id),
-      metadata: { previousRef: oldRef },
+      metadata: {},
       ipAddress: req.ip || '',
     });
 
@@ -215,7 +213,7 @@ router.delete('/id-card', authenticateToken, async (req, res) => {
 const THESIS_PDF_MAX_MB = thesisFileStorage.getMaxUploadMb();
 const thesisPdfUpload = multer({
   storage,
-  limits: { fileSize: THESIS_PDF_MAX_MB * 1024 * 1024, files: 1 },
+  limits: { fileSize: THESIS_PDF_MAX_MB * 1024 * 1024, files: 1, fields: 0, parts: 2 },
   fileFilter: (req, file, cb) => {
     if (file.mimetype === 'application/pdf') {
       cb(null, true);

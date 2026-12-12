@@ -9,8 +9,10 @@ if (import.meta.env.VITE_API_URL) {
 }
 
 axios.interceptors.request.use((config) => {
+  const api = new URL(axios.defaults.baseURL || '/', window.location.origin);
+  const destination = new URL(axios.getUri(config), window.location.origin);
   const savedToken = localStorage.getItem('thesis_vault_token');
-  if (savedToken) {
+  if (savedToken && destination.origin === api.origin && destination.pathname.startsWith('/api/')) {
     config.headers['Authorization'] = `Bearer ${savedToken}`;
   }
   return config;
@@ -57,11 +59,9 @@ export const AuthProvider = ({ children }) => {
 
   useEffect(() => {
     if (token) {
-      axios.defaults.headers.common['Authorization'] = `Bearer ${token}`;
       localStorage.setItem('thesis_vault_token', token);
       fetchCurrentUser();
     } else {
-      delete axios.defaults.headers.common['Authorization'];
       localStorage.removeItem('thesis_vault_token');
       setUser(null);
       setLoading(false);
@@ -82,7 +82,6 @@ export const AuthProvider = ({ children }) => {
 
   const login = async (email, password) => {
     const res = await axios.post('/api/auth/login', { email, password });
-    axios.defaults.headers.common['Authorization'] = `Bearer ${res.data.token}`;
     localStorage.setItem('thesis_vault_token', res.data.token);
     setToken(res.data.token);
     setUser(res.data.user);
@@ -91,7 +90,6 @@ export const AuthProvider = ({ children }) => {
 
   const loginWithGoogle = async (googlePayload) => {
     const res = await axios.post('/api/auth/google', googlePayload);
-    axios.defaults.headers.common['Authorization'] = `Bearer ${res.data.token}`;
     localStorage.setItem('thesis_vault_token', res.data.token);
     setToken(res.data.token);
     setUser(res.data.user);

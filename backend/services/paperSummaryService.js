@@ -427,9 +427,10 @@ async function getOrGeneratePaperSummary({
     };
   }
 
+  const owner = String(user?._id || user?.id || scope || 'guest');
   const sourceContentHash = crypto
     .createHash('sha256')
-    .update(`${paperId}:${language}:${sourceText}`)
+    .update(JSON.stringify([owner, paperId, language, sourceText]))
     .digest('hex');
 
   const cacheKey = `${paperId}:${language}:${sourceContentHash}:${PROMPT_VERSION}`;
@@ -519,6 +520,7 @@ async function getOrGeneratePaperSummary({
     }
 
     const resultRecord = {
+      owner,
       paperId,
       doi: paper.doi || '',
       sourceContentHash,
