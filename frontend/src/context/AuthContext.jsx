@@ -24,7 +24,7 @@ export const AuthProvider = ({ children }) => {
   const [loading, setLoading] = useState(true);
   const accountRequest = useRef(0);
 
-  const fetchCurrentUser = async () => {
+  const fetchCurrentUser = useCallback(async () => {
     const requestToken = localStorage.getItem('thesis_vault_token');
     if (!requestToken) return;
     const request = ++accountRequest.current;
@@ -55,7 +55,7 @@ export const AuthProvider = ({ children }) => {
     } finally {
       if (isCurrent()) setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     if (token) {
@@ -66,7 +66,7 @@ export const AuthProvider = ({ children }) => {
       setUser(null);
       setLoading(false);
     }
-  }, [token]);
+  }, [token, fetchCurrentUser]);
 
   useEffect(() => {
     const reconnect = () => { if (token && document.visibilityState !== 'hidden') fetchCurrentUser(); };
@@ -78,7 +78,7 @@ export const AuthProvider = ({ children }) => {
       document.removeEventListener('visibilitychange', reconnect);
       clearInterval(timer);
     };
-  }, [token]);
+  }, [token, fetchCurrentUser]);
 
   const login = async (email, password) => {
     const res = await axios.post('/api/auth/login', { email, password });

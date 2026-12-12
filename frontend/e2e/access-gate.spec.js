@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 
 async function fixtures(page, { role = 'student', status = 'approved', enabled = true } = {}) {
-  const state = { role, status, enabled, unavailable: false, workspaceRequests: 0 };
+  const state = { role, status, enabled, unavailable: false, accountUnavailable: false, workspaceRequests: 0 };
   await page.addInitScript(() => localStorage.setItem('thesis_vault_token', 'access-gate-fixture'));
   await page.route('**/socket.io/**', route => route.abort());
   await page.route('https://accounts.google.com/**', route => route.abort());
@@ -13,6 +13,7 @@ async function fixtures(page, { role = 'student', status = 'approved', enabled =
         : { json: { maintenance: state.enabled, enabled: state.enabled, message: 'Scheduled maintenance fixture' } });
     }
     if (path === '/api/auth/me') {
+      if (state.accountUnavailable) return route.fulfill({ status: 503, json: { message: 'Starting up' } });
       return route.fulfill({ json: { user: {
         id: 'fixture-student', role: state.role, status: state.status, name: 'Example Student',
         isProfileComplete: state.status !== 'banned',
@@ -51,8 +52,22 @@ test('an editor remains blocked if maintenance status cannot be verified', async
   const state = await fixtures(page, { role: 'editor' });
   state.unavailable = true;
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Site status unavailable' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Reconnecting to the archive' })).toBeVisible();
   expect(state.workspaceRequests).toBe(0);
+});
+
+test('the archive and existing session recover automatically after a slow backend startup', async ({ page }) => {
+  const state = await fixtures(page, { enabled: false });
+  state.unavailable = true;
+  state.accountUnavailable = true;
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Reconnecting to the archive' })).toBeVisible();
+  expect(state.workspaceRequests).toBe(0);
+
+  state.unavailable = false;
+  state.accountUnavailable = false;
+  await expect(page.getByRole('navigation', { name: 'Main navigation' }).filter({ visible: true }))
+    .toBeVisible({ timeout: 12000 });
 });
 
 test('an administrator retains Admin Desk while a visitor sees the maintenance notice', async ({ page, browser }) => {
