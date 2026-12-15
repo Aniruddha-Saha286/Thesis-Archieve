@@ -136,6 +136,26 @@ async function resolveAndSyncGoogleUser(payload, reqContext = {}) {
   let user = await User.findOne({ email });
 
   if (user) {
+    if (user.provisionedBy && !user.googleId) {
+      // Google can attest current ownership for Gmail and Google Workspace.
+      const workspaceAccount = typeof payload.hd === 'string' && payload.hd.trim();
+      if (payload.email_verified !== true || (!email.endsWith('@gmail.com') && !workspaceAccount)) {
+        throw Object.assign(new Error('Use the Gmail or Google Workspace address registered for this student account.'), {
+          status: 403, code: 'GOOGLE_EMAIL_OWNERSHIP_REQUIRED',
+        });
+      }
+      const bound = await User.findOneAndUpdate(
+        { _id: user._id, googleId: null },
+        { $set: { googleId: userGoogleId, ...(!user.avatar && userAvatar ? { avatar: userAvatar } : {}) } },
+        { new: true },
+      );
+      user = bound || await User.findById(user._id);
+      if (!user?.googleId) {
+        throw Object.assign(new Error('This account changed. Please sign in again.'), {
+          status: 409, code: 'ACCOUNT_CHANGED',
+        });
+      }
+    }
     if (user.googleId && user.googleId !== userGoogleId) {
       if (reqContext.ip) {
         try {

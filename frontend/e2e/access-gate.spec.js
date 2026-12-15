@@ -144,3 +144,34 @@ test('a submitted application appears in an open Admin Desk when the roster and 
     await studentPage.close();
   }
 });
+
+test('Admin Desk creates a verified student and requests the selected membership', async ({ page }) => {
+  await fixtures(page, { role: 'admin', enabled: false });
+  let student;
+  let submitted;
+  await page.route('**/api/admin/students', async route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: student ? [student] : [] });
+    submitted = route.request().postDataJSON();
+    student = {
+      ...submitted, _id: 'new-student', role: 'student', status: 'approved', isProfileComplete: true,
+      membership: { plan: submitted.planCode, label: 'Pro Max Annual' },
+    };
+    return route.fulfill({ status: 201, json: { student, membership: student.membership } });
+  });
+  await page.setViewportSize({ width: 390, height: 780 });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Add verified student' }).click();
+  const form = page.getByRole('dialog', { name: 'Add verified student' });
+  await form.getByLabel('Full name').fill('New Scholar');
+  await form.getByLabel('Google sign-in email').fill('scholar@example.edu');
+  await form.getByLabel('University or institution').fill('Fixture University');
+  await form.getByLabel('Student ID').fill('A123');
+  await form.getByLabel('Degree program').fill('MSc');
+  await form.getByRole('combobox', { name: 'Membership' }).selectOption('pro_max_12m');
+  await form.getByLabel('Membership grant reason').fill('Institutional research grant');
+  await form.getByRole('button', { name: 'Create verified account' }).click();
+  await expect(form).toHaveCount(0);
+  await expect(page.getByText('New Scholar can now sign in with scholar@example.edu.')).toBeVisible();
+  await expect(page.getByText('New Scholar', { exact: true }).filter({ visible: true })).toBeVisible();
+  expect(submitted).toMatchObject({ planCode: 'pro_max_12m', grantReason: 'Institutional research grant', email: 'scholar@example.edu' });
+});

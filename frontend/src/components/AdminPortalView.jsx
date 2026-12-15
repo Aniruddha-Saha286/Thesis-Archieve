@@ -42,6 +42,7 @@ import DocumentViewerModal from './DocumentViewerModal';
 import ManualGrantModal from './ManualGrantModal';
 import EditorManagementModal from './EditorManagementModal';
 import AdminPresencePanel from './AdminPresencePanel';
+import VerifiedStudentForm from './VerifiedStudentForm';
 
 const ROSTER_PAGE_SIZE = 25;
 const APPLICATION_POLL_MS = 15000;
@@ -83,6 +84,7 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
 
   const [students, setStudents] = useState([]);
   const [loadingStudents, setLoadingStudents] = useState(false);
+  const [addingStudent, setAddingStudent] = useState(false);
   const [rosterError, setRosterError] = useState('');
   const [pendingStudents, setPendingStudents] = useState([]);
   const [loadingApplications, setLoadingApplications] = useState(true);
@@ -944,6 +946,14 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
       {/* Main Container */}
       <main className="tta-light-panel max-w-7xl mx-auto px-4 sm:px-6 py-5 w-full flex-1">
         {canViewStudents && <AdminPresencePanel />}
+        {isAdmin && (activeTab === 'pending' || activeTab === 'roster') && (
+          <div className="mb-4 flex justify-end">
+            <button type="button" onClick={() => setAddingStudent(true)}
+              className="inline-flex cursor-pointer items-center gap-2 rounded-md bg-emerald-800 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-900">
+              <UserPlus className="h-4 w-4" aria-hidden="true" /> Add verified student
+            </button>
+          </div>
+        )}
         {rosterError && canViewStudents && activeTab === 'roster' && <div role="alert" className="mb-4 p-4 rounded-xl bg-amber-50 text-amber-900 border border-amber-200 flex flex-wrap gap-3 items-center justify-between"><span>{rosterError}</span><button type="button" onClick={fetchStudents} className="underline font-semibold cursor-pointer">Retry roster</button></div>}
         
         {/* TAB 1: PENDING APPLICANTS */}
@@ -1982,6 +1992,21 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
           onClose={() => setManualGrantTarget(null)}
           student={manualGrantTarget}
           onSuccess={fetchStudents}
+        />
+      )}
+
+      {isAdmin && addingStudent && (
+        <VerifiedStudentForm
+          onClose={() => setAddingStudent(false)}
+          onCreated={({ student }) => {
+            setAddingStudent(false);
+            setActiveTab('roster');
+            setRosterFilter('all');
+            setSearchStudent('');
+            setRosterPage(1);
+            if (activeTab === 'roster') fetchStudents();
+            showNotice(`${student.name} can now sign in with ${student.email}.`, 'success');
+          }}
         />
       )}
 

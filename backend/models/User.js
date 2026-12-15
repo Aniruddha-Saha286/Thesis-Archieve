@@ -92,6 +92,11 @@ const userSchema = new mongoose.Schema({
     ref: 'User',
     default: null,
   },
+  provisionedBy: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    default: null,
+  },
 
   savedPapers: [{
     paperId: { type: String, required: true },

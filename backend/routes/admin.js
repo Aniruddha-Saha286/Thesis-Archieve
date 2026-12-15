@@ -36,6 +36,7 @@ const {
   getValidatedPrimaryAdminEmail,
 } = require('../services/googleIdentityService');
 const emailService = require('../services/emailService');
+const { provisionStudent } = require('../services/studentProvisioning');
 const { escapeRegex } = require('../utils/escapeRegex');
 const studentDocs = require('../services/studentDocumentStorage');
 const cloudinary = require('cloudinary').v2;
@@ -152,6 +153,21 @@ router.get('/students', requirePermission(PERMISSIONS.STUDENTS_VIEW), async (req
   } catch (err) {
     console.error('Error fetching students:', err);
     return res.status(500).json({ message: 'Failed to retrieve students roster.' });
+  }
+});
+
+router.post('/students', requireAdmin, adminActionLimiter, async (req, res) => {
+  try {
+    const { student, membership } = await provisionStudent(req.body, { actorId: req.user._id, ip: req.ip });
+    emitToAdmins('admin:student_updated', { studentId: String(student._id) });
+    return res.status(201).json({ student: toSanitizedUserDto(student), membership });
+  } catch (err) {
+    if (err.status === 400) return res.status(400).json({ message: err.message });
+    if (err.code === 11000 && err.keyPattern?.email) {
+      return res.status(409).json({ message: 'This email already has an account. Review it in New students or the student roster.' });
+    }
+    console.error('Could not provision student:', err.name, err.code || '');
+    return res.status(500).json({ message: 'Could not create the student account. Check the roster before retrying.' });
   }
 });
 

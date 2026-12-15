@@ -1012,6 +1012,134 @@ async function runRbacAndGoogleAuthTests() {
     }
   });
 
+  await testAsync('Only admins can provision a verified account and its initial membership together', async () => {
+    const express = require('express');
+    const mongoose = require('mongoose');
+    const jwt = require('jsonwebtoken');
+    const User = require('../models/User');
+    const MembershipPeriod = require('../models/MembershipPeriod');
+    const TrialGrant = require('../models/TrialGrant');
+    const AuditEvent = require('../models/AuditEvent');
+    const { resolveAndSyncGoogleUser } = require('../services/googleIdentityService');
+    const secret = process.env.JWT_SECRET;
+    process.env.JWT_SECRET = 'local-provisioning-test-only';
+    const originals = {
+      transaction: mongoose.connection.transaction,
+      findById: User.findById,
+      findOne: User.findOne,
+      findOneAndUpdate: User.findOneAndUpdate,
+      createUser: User.create,
+      createPeriod: MembershipPeriod.create,
+      createTrial: TrialGrant.create,
+      createAudit: AuditEvent.create,
+    };
+    const admin = { _id: '300000000000000000000001', role: 'admin', status: 'approved' };
+    const editor = { _id: '300000000000000000000002', role: 'editor', status: 'approved', permissions: ['students.verify', 'students.view'] };
+    const committed = [];
+    const session = {};
+    let writes;
+    let failMembership = false;
+    const findStudent = email => committed.find(write => write.type === 'student' && write.value.email === email)?.value;
+    mongoose.connection.transaction = async work => {
+      writes = [];
+      const value = await work(session);
+      committed.push(...writes);
+      return value;
+    };
+    User.findById = id => ({ select: async () => [admin, editor].find(account => account._id === id) });
+    User.findOne = async ({ email }) => findStudent(email);
+    User.findOneAndUpdate = async (filter, { $set }) => {
+      const student = committed.find(write => write.type === 'student' && write.value._id === filter._id)?.value;
+      assert.strictEqual(filter.googleId, null);
+      return student && !student.googleId ? Object.assign(student, $set) : null;
+    };
+    User.create = async ([details], options) => {
+      assert.equal(options.session, session);
+      if (findStudent(details.email)) throw Object.assign(new Error('Duplicate email'), { code: 11000, keyPattern: { email: 1 } });
+      const student = { _id: new mongoose.Types.ObjectId().toString(), ...details, save: async () => {} };
+      writes.push({ type: 'student', value: student });
+      return [student];
+    };
+    MembershipPeriod.create = async ([details], options) => {
+      assert.equal(options.session, session);
+      if (failMembership) throw new Error('Synthetic membership write failure');
+      writes.push({ type: 'paid', value: details });
+    };
+    TrialGrant.create = async ([details], options) => {
+      assert.equal(options.session, session);
+      writes.push({ type: 'trial', value: details });
+    };
+    AuditEvent.create = async ([details], options) => {
+      assert.equal(options.session, session);
+      writes.push({ type: 'audit', value: details });
+    };
+    const app = express();
+    app.use(express.json());
+    app.use('/admin', require('../routes/admin'));
+    const server = app.listen(0, '127.0.0.1');
+    try {
+      await new Promise(resolve => server.once('listening', resolve));
+      const form = {
+        name: 'Example Student', email: 'Student@Example.edu ', university: 'Example University',
+        studentId: 'S123', degreeProgram: 'MSc', planCode: 'premium_6m', grantReason: 'Approved research grant',
+      };
+      const request = (changes = {}, actor = admin) => fetch(`http://127.0.0.1:${server.address().port}/admin/students`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(actor ? { Authorization: `Bearer ${jwt.sign({ id: actor._id }, process.env.JWT_SECRET)}` } : {}) },
+        body: JSON.stringify({ ...form, ...changes }),
+      });
+      assert.equal((await request({}, null)).status, 401);
+      assert.equal((await request({}, editor)).status, 403);
+      assert.equal((await request({ planCode: 'admin' })).status, 400);
+      assert.equal((await request({ grantReason: '' })).status, 400);
+      assert.equal(committed.length, 0);
+      failMembership = true;
+      assert.equal((await request()).status, 500);
+      assert.equal(committed.length, 0);
+      failMembership = false;
+
+      const created = await request({ role: 'admin', password: 'ignored' });
+      assert.equal(created.status, 201);
+      const { student, membership } = await created.json();
+      assert.equal(student.email, 'student@example.edu');
+      assert.equal(student.role, 'student');
+      assert.equal(student.status, 'approved');
+      assert.equal(student.isProfileComplete, true);
+      assert.equal(membership.planCode, 'premium_6m');
+      assert.equal(committed[1].value.user, student.id);
+      assert.equal(committed[1].value.source, 'manual_admin');
+      assert.equal(committed[2].value.actor, admin._id);
+      assert.equal((await request()).status, 409);
+      assert.equal(committed.length, 3);
+
+      const credential = { email: student.email, sub: 'verified-google-account', email_verified: true };
+      await assert.rejects(resolveAndSyncGoogleUser(credential), error => error.code === 'GOOGLE_EMAIL_OWNERSHIP_REQUIRED');
+      const signedIn = await resolveAndSyncGoogleUser({ ...credential, hd: 'example.edu' });
+      assert.equal(signedIn._id, student.id);
+      assert.equal(signedIn.status, 'approved');
+      assert.equal(signedIn.googleId, credential.sub);
+      await assert.rejects(resolveAndSyncGoogleUser({ ...credential, sub: 'different-account' }), error => error.code === 'ACCOUNT_IDENTITY_MISMATCH');
+
+      assert.equal((await request({ email: 'trial@example.edu', planCode: 'trial_v2' })).status, 201);
+      const trial = committed.find(write => write.type === 'trial').value;
+      assert.equal((trial.expiresAt - trial.startsAt) / 86400000, 7);
+      const free = await request({ email: 'free@example.edu', planCode: 'free' });
+      assert.equal(free.status, 201);
+      assert.equal((await free.json()).membership.expiresAt, null);
+    } finally {
+      await new Promise(resolve => server.close(resolve));
+      mongoose.connection.transaction = originals.transaction;
+      User.findById = originals.findById;
+      User.findOne = originals.findOne;
+      User.findOneAndUpdate = originals.findOneAndUpdate;
+      User.create = originals.createUser;
+      MembershipPeriod.create = originals.createPeriod;
+      TrialGrant.create = originals.createTrial;
+      AuditEvent.create = originals.createAudit;
+      if (secret === undefined) delete process.env.JWT_SECRET; else process.env.JWT_SECRET = secret;
+    }
+  });
+
   console.log('\n===============================================================');
   console.log(`  ALL ${passed}/${total} RBAC & GOOGLE AUTH TESTS PASSED (100% SUCCESS)`);
   console.log('===============================================================\n');
