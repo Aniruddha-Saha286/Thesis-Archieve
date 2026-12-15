@@ -13,7 +13,7 @@ export default function StudentRegistrationView() {
     university: '',
     studentId: '',
     degreeProgram: 'B.Sc. Undergraduate Thesis',
-    researchDomain: 'Renewable Energy & Materials',
+    researchDomain: 'Computer Science & NLP',
     thesisGoal: '',
   });
 
@@ -93,7 +93,7 @@ export default function StudentRegistrationView() {
           </div>
 
           {error && (
-            <div className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs font-mono-meta flex items-center gap-2">
+            <div role="alert" className="p-3 bg-red-50 border border-red-200 text-red-700 text-xs font-mono-meta flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{error}</span>
             </div>

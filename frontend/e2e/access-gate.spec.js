@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 
 async function fixtures(page, { role = 'student', status = 'approved', enabled = true } = {}) {
-  const state = { role, status, enabled, unavailable: false, accountUnavailable: false, workspaceRequests: 0 };
+  const state = { role, status, enabled, unavailable: false, accountUnavailable: false, workspaceRequests: 0, profileComplete: status !== 'banned', application: null };
   await page.addInitScript(() => localStorage.setItem('thesis_vault_token', 'access-gate-fixture'));
   await page.route('**/socket.io/**', route => route.abort());
   await page.route('https://accounts.google.com/**', route => route.abort());
@@ -12,11 +12,22 @@ async function fixtures(page, { role = 'student', status = 'approved', enabled =
         ? { status: 503, json: { code: 'STATUS_UNAVAILABLE' } }
         : { json: { maintenance: state.enabled, enabled: state.enabled, message: 'Scheduled maintenance fixture' } });
     }
-    if (path === '/api/auth/me') {
-      if (state.accountUnavailable) return route.fulfill({ status: 503, json: { message: 'Starting up' } });
+    if (path === '/api/auth/me' || path === '/api/auth/complete-profile') {
+      if (path === '/api/auth/complete-profile') {
+        state.application = {
+          ...route.request().postDataJSON(),
+          _id: 'fixture-student',
+          role: 'student',
+          status: 'pending',
+          isProfileComplete: true,
+        };
+        state.profileComplete = true;
+      } else if (state.accountUnavailable) {
+        return route.fulfill({ status: 503, json: { message: 'Starting up' } });
+      }
       return route.fulfill({ json: { user: {
         id: 'fixture-student', role: state.role, status: state.status, name: 'Example Student',
-        isProfileComplete: state.status !== 'banned',
+        ...state.application, isProfileComplete: state.profileComplete,
       } } });
     }
     if (path === '/api/feedback/mine') return route.fulfill({ json: { feedback: [] } });
@@ -103,4 +114,33 @@ test('a suspended student can appeal during maintenance without opening the work
   await inbox.getByRole('button', { name: 'Send message' }).click();
   await expect(inbox.getByText('Message sent.')).toBeVisible();
   expect(state.workspaceRequests).toBe(0);
+});
+
+test('a submitted application appears in an open Admin Desk when the roster and socket are unavailable', async ({ page, browser, baseURL }) => {
+  const studentPage = await browser.newPage({ baseURL });
+  try {
+    const registration = await fixtures(studentPage, { status: 'pending', enabled: false });
+    registration.profileComplete = false;
+    await fixtures(page, { role: 'admin', enabled: false });
+    await page.route('**/api/admin/students', route => route.fulfill({ status: 503, json: { message: 'Roster unavailable' } }));
+    await page.route('**/api/admin/pending-students', route => route.fulfill({
+      json: registration.application ? [registration.application] : [],
+    }));
+    await page.clock.install();
+    await page.goto('/');
+    await expect(page.getByText('No student registrations are currently awaiting administrative review.')).toBeVisible();
+
+    await studentPage.goto('/');
+    await studentPage.getByPlaceholder('e.g. University of Dhaka').fill('Fixture University');
+    await studentPage.getByPlaceholder('e.g. 2020-832-114').fill('Fixture-123');
+    await studentPage.getByPlaceholder('Describe your thesis inquiry or datasets you need...').fill('Research on coastal flooding');
+    await studentPage.getByRole('button', { name: 'Submit Academic Registration' }).click();
+    await expect(studentPage.getByRole('heading', { name: 'Your details are being checked' })).toBeVisible();
+
+    await page.clock.fastForward(15000);
+    await expect(page.getByRole('heading', { name: 'Example Student' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Approve', exact: true })).toBeVisible();
+  } finally {
+    await studentPage.close();
+  }
 });

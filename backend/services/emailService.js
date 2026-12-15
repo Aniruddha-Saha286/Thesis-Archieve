@@ -273,6 +273,26 @@ Log in to the Admin Portal to review and approve.
   return sendEmail({ to: adminEmail, subject, html, text });
 }
 
+async function notifyAdminNewRegistration({ studentName, university }) {
+  const subject = 'New student registration to review - The Thesis Archive';
+  const name = studentName || 'A student';
+  const institution = university || 'University details are in the application';
+  const intro = 'A student submitted their registration. Open New students in Admin Desk to review the application.';
+  return sendEmail({
+    to: getAdminNotificationEmail(),
+    subject,
+    html: buildHtmlTemplate({
+      badgeLabel: 'Registration',
+      badgeBg: '#FEF3C7',
+      badgeColor: '#92400E',
+      title: subject,
+      introText: intro,
+      items: [{ label: 'Student', value: name }, { label: 'University', value: institution }],
+    }),
+    text: `${intro}\n\nStudent: ${name}\nUniversity: ${institution}`,
+  });
+}
+
 async function notifyAdminNewPayment({ senderNumber, trxId, amount, planLabel, userEmail, userName, orderRef, isResubmission = false }) {
   const adminEmail = getAdminNotificationEmail();
   const subjectPrefix = isResubmission ? '[bKash Resubmission]' : '[bKash Payment]';
@@ -766,6 +786,7 @@ module.exports = {
   isMockMode,
   getAdminNotificationEmail,
   notifyAdminNewVerification,
+  notifyAdminNewRegistration,
   notifyAdminNewPayment,
   notifyAdminNewReport,
   notifyAdminNewFeedback,

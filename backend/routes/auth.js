@@ -5,7 +5,8 @@ const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const { authenticateToken, identifyAccount, getJwtSecret } = require('../middleware/auth');
 const { authLimiter, loginLimiter } = require('../middleware/rateLimit');
-const { emitStudentProfileUpdated } = require('../socket');
+const realtime = require('../socket');
+const registration = require('../services/studentRegistration');
 const {
   verifyGoogleCredential,
   resolveAndSyncGoogleUser,
@@ -79,16 +80,24 @@ router.post('/complete-profile', authenticateToken, async (req, res) => {
       return res.status(400).json({ message: 'Enter your name, university, student ID, and degree program.' });
     }
 
+    const firstSubmission = account.role === 'student' && account.status === 'pending' && !account.isProfileComplete;
+    const filter = { _id: account._id, role: account.role, status: account.status };
+    if (firstSubmission) filter.isProfileComplete = { $ne: true };
     const user = await User.findOneAndUpdate(
-      { _id: account._id, role: account.role, status: account.status },
+      filter,
       { $set: { ...updates, isProfileComplete: true } },
       { new: true, runValidators: true }
     ).select('-password');
     if (!user) return res.status(409).json({ message: 'Your account changed. Refresh and try again.' });
-    emitStudentProfileUpdated(user);
+    if (firstSubmission) {
+      realtime.emitNewStudentRegistered(user);
+      registration.notifyAdminOfSubmission(user);
+    } else {
+      realtime.emitStudentProfileUpdated(user);
+    }
 
     return res.json({
-      message: 'Student profile updated successfully.',
+      message: firstSubmission ? 'Student registration submitted for review.' : 'Student profile updated successfully.',
       user: toSanitizedUserDto(user),
     });
   } catch (err) {

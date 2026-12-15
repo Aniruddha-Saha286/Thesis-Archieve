@@ -933,22 +933,46 @@ async function runRbacAndGoogleAuthTests() {
     const express = require('express');
     const jwt = require('jsonwebtoken');
     const User = require('../models/User');
+    const registration = require('../services/studentRegistration');
+    const realtime = require('../socket');
     const secret = process.env.JWT_SECRET;
     const find = User.findById;
     const update = User.findOneAndUpdate;
+    const list = User.find;
+    const notifyAdmin = registration.notifyAdminOfSubmission;
+    const announce = realtime.emitNewStudentRegistered;
     const id = '123456789012345678901234';
+    const adminId = '123456789012345678901235';
     let account = { _id: id, role: 'student', status: 'approved', name: 'Student', university: 'Example University', studentId: 'A123', degreeProgram: 'MSc' };
     let persisted;
+    const notices = [];
+    const events = [];
     process.env.JWT_SECRET = 'local-profile-test-only';
-    User.findById = () => ({ select: async () => ({ ...account }) });
+    registration.notifyAdminOfSubmission = student => notices.push(student._id);
+    realtime.emitNewStudentRegistered = student => events.push(student._id);
+    User.findById = accountId => ({ select: async () => accountId === adminId
+      ? { _id: adminId, role: 'admin', status: 'approved' } : { ...account } });
+    User.find = filter => ({
+      select() { return this; },
+      async sort() {
+        assert.deepStrictEqual(filter, { role: 'student', status: 'pending', isProfileComplete: true });
+        return account.status === filter.status && account.isProfileComplete
+          ? [{ toObject: () => ({ ...account }) }] : [];
+      },
+    });
     User.findOneAndUpdate = (filter, change) => ({ select: async () => {
-      assert.deepStrictEqual(filter, { _id: id, role: account.role, status: account.status });
+      assert.deepStrictEqual(filter, {
+        _id: id, role: account.role, status: account.status,
+        ...(account.status === 'pending' && !account.isProfileComplete ? { isProfileComplete: { $ne: true } } : {}),
+      });
       persisted = change.$set;
-      return { ...account, ...persisted };
+      account = { ...account, ...persisted };
+      return account;
     } });
     const app = express();
     app.use(express.json());
     app.use(require('../routes/auth'));
+    app.use('/admin', require('../routes/admin'));
     const server = app.listen(0, '127.0.0.1');
     try {
       await new Promise(resolve => server.once('listening', resolve));
@@ -957,18 +981,33 @@ async function runRbacAndGoogleAuthTests() {
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${jwt.sign({ id }, process.env.JWT_SECRET)}` },
         body: JSON.stringify(values),
       });
+      const queue = async (viewer = adminId) => fetch(`http://127.0.0.1:${server.address().port}/admin/pending-students`, {
+        headers: { Authorization: `Bearer ${jwt.sign({ id: viewer }, process.env.JWT_SECRET)}` },
+      });
       assert.strictEqual((await request({ university: 'Another University' })).status, 409);
       assert.strictEqual(persisted, undefined);
       assert.strictEqual((await request({ researchDomain: 'Computer Vision' })).status, 200);
       assert.deepStrictEqual(persisted, { researchDomain: 'Computer Vision', isProfileComplete: true });
-      account = { ...account, status: 'pending', studentId: '' };
+      account = { ...account, status: 'pending', studentId: '', isProfileComplete: false };
+      assert.deepStrictEqual(await (await queue()).json(), []);
       assert.strictEqual((await request({ thesisGoal: 'A project' })).status, 400);
+      assert.deepStrictEqual(notices, []);
       assert.strictEqual((await request({ studentId: 'A456', status: 'approved' })).status, 200);
       assert.deepStrictEqual(persisted, { studentId: 'A456', isProfileComplete: true });
+      const applications = await queue();
+      assert.strictEqual(applications.headers.get('cache-control'), 'private, no-store');
+      assert.deepStrictEqual((await applications.json()).map(student => student._id), [id]);
+      assert.strictEqual((await queue(id)).status, 403);
+      assert.strictEqual((await request({ studentId: 'A456' })).status, 200);
+      assert.deepStrictEqual(notices, [id]);
+      assert.deepStrictEqual(events, [id]);
     } finally {
       await new Promise(resolve => server.close(resolve));
       User.findById = find;
       User.findOneAndUpdate = update;
+      User.find = list;
+      registration.notifyAdminOfSubmission = notifyAdmin;
+      realtime.emitNewStudentRegistered = announce;
       if (secret === undefined) delete process.env.JWT_SECRET; else process.env.JWT_SECRET = secret;
     }
   });

@@ -44,6 +44,7 @@ import EditorManagementModal from './EditorManagementModal';
 import AdminPresencePanel from './AdminPresencePanel';
 
 const ROSTER_PAGE_SIZE = 25;
+const APPLICATION_POLL_MS = 15000;
 
 export default function AdminPortalView({ onSwitchToStudentPreview }) {
   const { user, logout, isAdmin, isEditor, hasPermission } = useAuth();
@@ -83,6 +84,10 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
   const [students, setStudents] = useState([]);
   const [loadingStudents, setLoadingStudents] = useState(false);
   const [rosterError, setRosterError] = useState('');
+  const [pendingStudents, setPendingStudents] = useState([]);
+  const [loadingApplications, setLoadingApplications] = useState(true);
+  const [applicationsError, setApplicationsError] = useState(false);
+  const applicationsRequest = useRef(0);
   const [searchStudent, setSearchStudent] = useState('');
   const [rosterFilter, setRosterFilter] = useState('all');
   const [actionLoading, setActionLoading] = useState(null);
@@ -157,6 +162,41 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
       setLoadingStudents(false);
     }
   };
+
+  const fetchApplications = useCallback(async () => {
+    const request = ++applicationsRequest.current;
+    try {
+      const { data } = await axios.get('/api/admin/pending-students', { timeout: 8000 });
+      if (!Array.isArray(data)) throw new Error('Invalid application queue response.');
+      if (request === applicationsRequest.current) {
+        setPendingStudents(data);
+        setApplicationsError(false);
+      }
+    } catch {
+      if (request === applicationsRequest.current) setApplicationsError(true);
+    } finally {
+      if (request === applicationsRequest.current) setLoadingApplications(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!canViewStudents) return;
+    fetchApplications();
+    const refreshVisible = () => {
+      if (document.visibilityState === 'visible') fetchApplications();
+    };
+    const timer = setInterval(refreshVisible, APPLICATION_POLL_MS);
+    window.addEventListener('online', refreshVisible);
+    document.addEventListener('visibilitychange', refreshVisible);
+    socket?.on('connect', refreshVisible);
+    return () => {
+      ++applicationsRequest.current;
+      clearInterval(timer);
+      window.removeEventListener('online', refreshVisible);
+      document.removeEventListener('visibilitychange', refreshVisible);
+      socket?.off('connect', refreshVisible);
+    };
+  }, [canViewStudents, fetchApplications, socket]);
 
   const fetchPublications = async (page = 1, statusOverride = null) => {
     try {
@@ -295,7 +335,9 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
       didInitialLoadRef.current = true;
       return;
     }
-    if (activeTab === 'pending' || activeTab === 'roster') {
+    if (activeTab === 'pending') {
+      if (canViewStudents) fetchApplications();
+    } else if (activeTab === 'roster') {
       if (canViewStudents) fetchStudents();
     } else if (activeTab === 'publications') {
       if (canModeratePublications || isAdmin) fetchPublications();
@@ -314,13 +356,19 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
     if (!socket) return;
 
     const handleStudentEvent = () => {
-      if (canViewStudents) fetchStudents();
+      if (canViewStudents) {
+        fetchApplications();
+        if (activeTab === 'roster') fetchStudents();
+      }
       if (isAdmin) fetchStaff();
     };
 
     const handleStaffEvent = () => {
       if (isAdmin) fetchStaff();
-      if (canViewStudents) fetchStudents();
+      if (canViewStudents) {
+        fetchApplications();
+        fetchStudents();
+      }
     };
 
     const handlePaymentEvent = () => {
@@ -362,14 +410,14 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
       socket.off('admin:thesis_submitted', handleThesisEvent);
       socket.off('system:maintenance_changed', handleMaintenanceEvent);
     };
-  }, [socket, canViewStudents, canViewPayments, canModerateReports, canModeratePublications, isAdmin]);
+  }, [socket, activeTab, fetchApplications, canViewStudents, canViewPayments, canModerateReports, canModeratePublications, isAdmin]);
 
 
   const handleVerifyStudent = async (studentId, decision) => {
     try {
       setActionLoading(studentId);
       await axios.post(`/api/admin/verify-student/${studentId}`, { decision });
-      await fetchStudents();
+      await Promise.all([fetchApplications(), fetchStudents()]);
       showNotice(decision === 'approve' ? 'Student verified and approved.' : 'Student application rejected.', 'info');
     } catch (err) {
       showNotice(err.response?.data?.message || 'Error updating student verification.', 'error');
@@ -659,7 +707,6 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
     }
   };
 
-  const pendingStudents = students.filter((s) => s.status === 'pending' && s.isProfileComplete !== false);
   const filteredStudents = students.filter((s) => {
     const matchesFilter =
       rosterFilter === 'all' ||
@@ -897,7 +944,7 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
       {/* Main Container */}
       <main className="tta-light-panel max-w-7xl mx-auto px-4 sm:px-6 py-5 w-full flex-1">
         {canViewStudents && <AdminPresencePanel />}
-        {rosterError && canViewStudents && <div role="alert" className="mb-4 p-4 rounded-xl bg-amber-50 text-amber-900 border border-amber-200 flex flex-wrap gap-3 items-center justify-between"><span>{rosterError}</span><button type="button" onClick={fetchStudents} className="underline font-semibold cursor-pointer">Retry roster</button></div>}
+        {rosterError && canViewStudents && activeTab === 'roster' && <div role="alert" className="mb-4 p-4 rounded-xl bg-amber-50 text-amber-900 border border-amber-200 flex flex-wrap gap-3 items-center justify-between"><span>{rosterError}</span><button type="button" onClick={fetchStudents} className="underline font-semibold cursor-pointer">Retry roster</button></div>}
         
         {/* TAB 1: PENDING APPLICANTS */}
         {activeTab === 'pending' && canViewStudents && (
@@ -912,21 +959,24 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
                 </p>
               </div>
               <button
-                onClick={fetchStudents}
-                disabled={loadingStudents}
+                onClick={fetchApplications}
+                disabled={loadingApplications}
                 className="text-xs font-mono-meta text-[#737067] hover:text-[#1C1B18] flex items-center gap-1 cursor-pointer"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${loadingStudents ? 'animate-spin' : ''}`} />
+                <RefreshCw className={`w-3.5 h-3.5 ${loadingApplications ? 'animate-spin' : ''}`} />
                 <span>Refresh</span>
               </button>
             </div>
 
-            {loadingStudents ? (
+            {applicationsError && (
+              <p role="alert" className="p-3 rounded-sm bg-amber-50 text-amber-900 text-sm">The application queue could not be refreshed. Any displayed applications may be out of date.</p>
+            )}
+            {loadingApplications ? (
               <div className="py-16 text-center text-xs font-mono-meta text-[#737067]">
                 <RefreshCw className="w-6 h-6 animate-spin mx-auto text-neutral-800 mb-2" />
                 Loading candidate applications...
               </div>
-            ) : rosterError && students.length === 0 ? null : pendingStudents.length === 0 ? (
+            ) : applicationsError && pendingStudents.length === 0 ? null : pendingStudents.length === 0 ? (
               <div className="p-12 text-center text-xs font-mono-meta text-[#737067] bg-white border border-[#E2DFD8] rounded-sm space-y-2">
                 <CheckCircle className="w-8 h-8 text-emerald-600 mx-auto" />
                 <p className="font-bold text-[#1C1B18]">All candidate applications evaluated</p>

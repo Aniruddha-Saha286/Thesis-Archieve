@@ -2,7 +2,6 @@ const { OAuth2Client } = require('google-auth-library');
 const User = require('../models/User');
 const AuditEvent = require('../models/AuditEvent');
 const { getCapabilities } = require('../middleware/rbac');
-const { emitNewStudentRegistered } = require('../socket');
 
 function isValidEmail(email) {
   return typeof email === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
@@ -216,7 +215,6 @@ async function resolveAndSyncGoogleUser(payload, reqContext = {}) {
         researchDomain: 'Computer Science & NLP',
       });
       await user.save();
-      emitNewStudentRegistered(user);
     }
   }
 

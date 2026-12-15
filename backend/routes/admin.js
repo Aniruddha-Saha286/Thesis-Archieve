@@ -156,6 +156,7 @@ router.get('/students', requirePermission(PERMISSIONS.STUDENTS_VIEW), async (req
 });
 
 router.get('/pending-students', requirePermission(PERMISSIONS.STUDENTS_VIEW), async (req, res) => {
+  res.setHeader('Cache-Control', 'private, no-store');
   try {
     const pendingStudents = await User.find({ role: 'student', status: 'pending', isProfileComplete: true })
       .select('-password -savedPapers -collections -comparisons -searchHistory -researchPlan')

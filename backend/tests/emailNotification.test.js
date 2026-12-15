@@ -121,6 +121,18 @@ async function runEmailNotificationTests() {
     assert(email.text.includes('1905001'), 'Plaintext must include student ID');
   });
 
+  await test('A registration email directs the admin to the review queue', async () => {
+    const result = await emailService.notifyAdminNewRegistration({
+      studentName: 'Example Student',
+      university: 'Fixture University',
+    });
+    const [email] = emailService.getSentEmails();
+    assert.strictEqual(result.success, true);
+    assert.strictEqual(email.to, 'reviewer@example.edu');
+    assert(email.text.includes('New students in Admin Desk'));
+    assert(email.html.includes('Fixture University'));
+  });
+
   await test('Trigger: notifyAdminNewPayment alerts admin on initial bKash claim with order details', async () => {
     const res = await emailService.notifyAdminNewPayment({
       senderNumber: '01711998877',
