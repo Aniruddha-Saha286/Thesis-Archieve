@@ -118,8 +118,15 @@ function getRepository(key) {
   return found ? { ...found, sets: [...(found.sets || [])] } : null;
 }
 
+function findRepositorySource(value) {
+  const normalize = text => String(text || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+  const source = normalize(value);
+  return REPOSITORIES.find(repo => repo.enabled && [repo.key, repo.name, repo.repositoryName].some(name => normalize(name) === source));
+}
+
 module.exports = {
   REPOSITORIES,
   listRepositories,
   getRepository,
+  findRepositorySource,
 };

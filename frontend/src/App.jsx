@@ -1723,7 +1723,7 @@ export default function App({ systemMaintenance }) {
           {/* Right Column: Thesis Catalog Grid */}
           <main className={`${mobileFilterOpen ? 'md:col-span-3' : ''} min-w-0 space-y-4`}>
             <LocalDiscoveryShortcuts institution={selectedInstitution} degree={degreeFilter} program={programFilter}
-              onInstitution={inst => { setSelectedInstitution(inst); setInstitutionMode('affiliation'); setSessionId(null); setCurrentPage(1); }}
+              onInstitution={inst => { setSelectedInstitution(inst); setInstitutionMode(inst ? 'awarding' : 'affiliation'); setSessionId(null); setCurrentPage(1); }}
               onDegree={degree => { setDegreeFilter(degree); setSessionId(null); setCurrentPage(1); }}
               onProgram={program => { setProgramFilter(program); setSessionId(null); setCurrentPage(1); }} />
             {!searchQuery && <TopicTrendRadar onTopic={topic => { setSearchQuery(topic); setSessionId(null); setSearchContextId(null); setCurrentPage(1); }} />}
@@ -1731,6 +1731,7 @@ export default function App({ systemMaintenance }) {
             {(() => {
               const sourceEntries = Object.entries(providerTelemetry);
               const answered = sourceEntries.filter(([, m]) => m.status === 'fulfilled').length;
+              const queried = sourceEntries.filter(([, m]) => !['idle', 'skipped_unsupported_filter'].includes(m.status)).length;
               const troubled = sourceEntries.filter(([, m]) => m.status === 'degraded' || m.status === 'rejected').length;
               return (
                 <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 pb-2.5 border-b border-[#E2DFD8] dark:border-[#2C2A26]">
@@ -1758,7 +1759,7 @@ export default function App({ systemMaintenance }) {
                         title="Show which sources answered this search"
                       >
                         <span className={`inline-block w-2 h-2 rounded-full ${troubled === 0 ? 'bg-emerald-500' : 'bg-amber-500'}`} />
-                        <span>{answered} of {sourceEntries.length} sources answered</span>
+                        <span>{answered} of {queried} queried sources answered</span>
                       </button>
                     )}
 
@@ -2054,12 +2055,12 @@ export default function App({ systemMaintenance }) {
                 <p className="text-sm font-medium text-[#1C1B18] dark:text-[#F0EDE6]">
                   {totalTechnicalFailure
                     ? 'The sources could not be reached just now.'
-                    : 'Nothing matched this search.'}
+                    : hasMore ? 'No matches in this batch.' : 'Nothing matched this search.'}
                 </p>
                 <p className="text-xs text-[#737067] dark:text-[#9A968D] max-w-md mx-auto">
                   {totalTechnicalFailure
                     ? 'Try again in a moment. This search was not counted against your daily limit.'
-                    : 'Try fewer or different words, or remove a filter such as year, publisher or discipline.'}
+                    : hasMore ? 'There are more source records to check with these filters.' : 'Try fewer or different words, or remove a filter such as year, publisher or discipline.'}
                 </p>
                 <div>
                   {totalTechnicalFailure ? (
@@ -2077,6 +2078,16 @@ export default function App({ systemMaintenance }) {
                       className="text-xs font-mono-meta text-[#1C1B18] dark:text-amber-400 underline hover:text-black dark:hover:text-amber-300 cursor-pointer font-semibold"
                     >
                       Remove all filters
+                    </button>
+                  )}
+                  {!totalTechnicalFailure && hasMore && (
+                    <button type="button" onClick={() => setCurrentPage(page => page + 1)} className="ml-4 text-sm font-semibold underline">
+                      Search more results
+                    </button>
+                  )}
+                  {currentPage > 1 && (
+                    <button type="button" onClick={() => setCurrentPage(page => page - 1)} className="ml-4 text-sm underline">
+                      Previous page
                     </button>
                   )}
                 </div>

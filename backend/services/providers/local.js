@@ -5,6 +5,7 @@ const { SUBJECT_CATALOG, getSubjectById, mapToCanonicalSubject } = require('../s
 const { CURATED_INSTITUTIONS } = require('../institutionService');
 const { publisherPatterns } = require('../publisherFilters');
 const { DEGREE_PATTERNS, PROGRAM_PATTERNS, hasDirectPdf } = require('../resourceLinks');
+const { findRepositorySource } = require('../repositoryRegistry');
 
 const TEXT_SEARCH_FIELDS = ['title', 'abstract', 'author', 'university', 'department', 'publisher', 'catalogId'];
 const QUERY_STOPWORDS = new Set([
@@ -66,6 +67,8 @@ async function searchLocal({ query = '', page = 1, limit = 20, offset: explicitO
     }
 
     const andClauses = [{ status: 'approved' }];
+    const repository = findRepositorySource(filters.source);
+    if (repository) andClauses.push({ sourceRepository: repository.key });
 
     const textClause = buildTextSearchClause(query);
     if (textClause) {

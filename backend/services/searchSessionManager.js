@@ -4,6 +4,7 @@ const { matchesResources, hasDirectPdf } = require('./resourceLinks');
 const { PUBLISHER_ALIASES } = require('./publisherFilters');
 const { queryMatch } = require('./queryRelevance');
 const { searchLocal } = require('./providers/local');
+const { findRepositorySource } = require('./repositoryRegistry');
 const searchOpenAlex = cachedProvider("searchOpenAlex", require('./providers/openalex').searchOpenAlex);
 const searchArxiv = cachedProvider("searchArxiv", require('./providers/arxiv').searchArxiv);
 const searchCrossref = cachedProvider("searchCrossref", require('./providers/crossref').searchCrossref);
@@ -576,15 +577,9 @@ function isProviderEligible(pKey, filters = {}, query = '') {
 
   if (filters.source) {
     const s = filters.source.toLowerCase().trim();
-    if (pKey === 'local') {
-      if (!s.includes('local')) return false;
-    } else if (pKey === 'europepmc') {
-      if (!s.includes('europe pmc') && !s.includes('europepmc')) return false;
-    } else if (pKey === 'hal') {
-      if (!s.includes('hal')) return false;
-    } else {
-      if (!s.includes(pKey)) return false;
-    }
+    if (findRepositorySource(s)) return pKey === 'local';
+    const compact = s.replace(/[^a-z0-9]/g, '');
+    if (!compact.includes(pKey)) return false;
   }
 
   const pubType = normalizePublicationType(filters.publicationType);

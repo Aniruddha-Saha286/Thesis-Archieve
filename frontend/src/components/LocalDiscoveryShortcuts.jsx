@@ -13,7 +13,7 @@ export default function LocalDiscoveryShortcuts({ institution, onInstitution, de
         <label>Degree <select aria-label="Degree shortcut" value={degree} onChange={e => onDegree(e.target.value)} className="ml-2 rounded-xl border px-3 py-2 bg-white dark:bg-[#201F1C]"><option value="">Any degree</option><option value="bsc">B.Sc. / final year project</option><option value="msc">M.Sc. thesis</option><option value="phd">Ph.D. dissertation</option></select></label>
         <label>Program <select aria-label="Program shortcut" value={program} onChange={e => onProgram(e.target.value)} className="ml-2 rounded-xl border px-3 py-2 bg-white dark:bg-[#201F1C]"><option value="">Any program</option><option value="cse">Computer Science</option><option value="eee">EEE</option><option value="business">BBA / Economics</option><option value="pharmacy">Pharmacy</option></select></label>
       </div>
-      <p className="text-xs text-[#737067] dark:text-[#9A968D]">University chips use affiliations. For the university that awarded a thesis, choose “Awarding university” in More filters. Degree and program shortcuts require recorded metadata; unclassified papers will be excluded.</p>
+      <p className="text-xs text-[#737067] dark:text-[#9A968D]">University shortcuts match the institution that awarded a thesis. Use More filters to search by author affiliation. Degree and program filters require recorded metadata.</p>
     </div>
   </details>;
 }

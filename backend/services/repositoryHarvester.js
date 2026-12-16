@@ -735,8 +735,11 @@ async function fetchPage(url, { fetchImpl, headers, timeoutMs, maxRetries, retry
     let retryable = true;
 
     try {
-      const response = await fetchImpl(url, { method: 'GET', headers, signal: controller.signal, redirect: 'follow' });
+      const response = await fetchImpl(url, { method: 'GET', headers, signal: controller.signal, redirect: headers.Authorization ? 'error' : 'follow' });
       const status = response.status;
+      if (status === 401 || status === 403) {
+        return { ok: false, message: `HTTP ${status}: the repository denied metadata access. Check the credentials and permissions with the repository operator.` };
+      }
 
       if (status >= 200 && status < 300) {
         return { ok: true, body: await response.text() };
@@ -815,6 +818,14 @@ async function harvestRepository({
     From: contact,
     Accept: 'text/xml, application/xml;q=0.9',
   };
+  if (repository.key === 'bracu' && repository.oaiBaseUrl === 'https://dspace.bracu.ac.bd/server/oai/request') {
+    const username = process.env.BRACU_OAI_USERNAME;
+    const password = process.env.BRACU_OAI_PASSWORD;
+    if (username || password) {
+      if (!username || !password || username.includes(':')) throw new Error('Configure both BRACU OAI credentials with a valid username.');
+      headers.Authorization = 'Basic ' + Buffer.from(`${username}:${password}`, 'utf8').toString('base64');
+    }
+  }
 
   const fromDate = normaliseOaiDate(from, 'from');
   const untilDate = normaliseOaiDate(until, 'until');
