@@ -2,12 +2,18 @@ import React, { useState } from 'react';
 import useEscapeToClose from '../hooks/useEscapeToClose';
 import { Check, X, FileText, Eye } from 'lucide-react';
 import DocumentViewerModal from './DocumentViewerModal';
+import { useAuth } from '../context/AuthContext';
 
 export default function VerificationDrawer({ isOpen, onClose, pendingStudents, onEvaluate, loading }) {
-  useEscapeToClose(onClose, isOpen);
+  const { hasPermission } = useAuth();
+  const canView = hasPermission('students.view');
+  const canVerify = hasPermission('students.verify');
+  const canViewDocuments = hasPermission('documents.view');
+  useEscapeToClose(onClose, isOpen && canView);
   const [inspectingCandidate, setInspectingCandidate] = useState(null);
 
-  if (!isOpen) return null;
+  if (!isOpen || !canView) return null;
+  const candidates = (pendingStudents || []).filter(student => student.role === 'student' && student.status === 'pending');
 
   return (
     <div className="motion-overlay fixed inset-0 z-50 overflow-hidden">
@@ -37,7 +43,7 @@ export default function VerificationDrawer({ isOpen, onClose, pendingStudents, o
           </div>
 
           {/* List of Applications */}
-          {(!pendingStudents || pendingStudents.length === 0) ? (
+          {candidates.length === 0 ? (
             <div className="py-12 text-center text-xs font-mono-meta text-[#737067] dark:text-neutral-400 space-y-2">
               <div className="text-2xl text-emerald-600 dark:text-emerald-400">✓</div>
               <p>No student applications currently pending review.</p>
@@ -45,7 +51,7 @@ export default function VerificationDrawer({ isOpen, onClose, pendingStudents, o
             </div>
           ) : (
             <div className="space-y-4">
-              {(pendingStudents || []).map((candidate) => (
+              {candidates.map((candidate) => (
                 <div
                   key={candidate._id}
                   className="border border-[#E2DFD8] dark:border-neutral-800 p-4 rounded-sm space-y-3 bg-[#FAF9F5] dark:bg-neutral-800/60"
@@ -83,7 +89,7 @@ export default function VerificationDrawer({ isOpen, onClose, pendingStudents, o
                         <em className="text-[#1C1B18] dark:text-neutral-100">{candidate.thesisGoal}</em>
                       </div>
                     )}
-                    {(candidate.hasVerificationDocument || candidate.idCardProof) && (
+                    {canViewDocuments && (candidate.hasVerificationDocument || candidate.idCardProof) && (
                       <div className="pt-2 border-t border-[#E5E2DA] dark:border-neutral-700 space-y-1">
                         <div className="flex items-center gap-1.5 text-[#1C1B18] dark:text-neutral-200">
                           <FileText className="w-3.5 h-3.5 text-[#737067] dark:text-neutral-400" />
@@ -101,7 +107,7 @@ export default function VerificationDrawer({ isOpen, onClose, pendingStudents, o
                     )}
                   </div>
 
-                  <div className="flex items-center gap-2 pt-1 font-mono-meta text-xs">
+                  {canVerify && <div className="flex items-center gap-2 pt-1 font-mono-meta text-xs">
                     <button
                       onClick={() => onEvaluate(candidate._id, 'approve')}
                       disabled={loading}
@@ -118,7 +124,7 @@ export default function VerificationDrawer({ isOpen, onClose, pendingStudents, o
                       <X className="w-3.5 h-3.5" />
                       <span>Decline</span>
                     </button>
-                  </div>
+                  </div>}
                 </div>
               ))}
             </div>
@@ -128,7 +134,7 @@ export default function VerificationDrawer({ isOpen, onClose, pendingStudents, o
       </div>
 
       {/* Protected Document Viewer Modal */}
-      {inspectingCandidate && (
+      {canViewDocuments && inspectingCandidate && (
         <DocumentViewerModal
           isOpen={!!inspectingCandidate}
           onClose={() => setInspectingCandidate(null)}

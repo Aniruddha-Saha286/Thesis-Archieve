@@ -12,6 +12,8 @@ const MembershipPeriod = require('../models/MembershipPeriod');
 const TrialGrant = require('../models/TrialGrant');
 const AuditEvent = require('../models/AuditEvent');
 const Notification = require('../models/Notification');
+const SearchSession = require('../models/SearchSession');
+const PaperSummary = require('../models/PaperSummary');
 const { addDhakaCalendarMonths, formatDhakaDateTime } = require('../utils/dhakaDate');
 const { getPlan } = require('../services/planCatalog');
 const { authenticateToken } = require('../middleware/auth');
@@ -29,7 +31,8 @@ const {
   emitToAdmins,
   revokeUserSocketPrivileges,
   syncUserSocketRooms,
-  emitThesisUpdated,
+  emitThesisModerated,
+  emitThesisDeleted,
 } = require('../socket');
 const {
   toSanitizedUserDto,
@@ -38,6 +41,8 @@ const {
 const emailService = require('../services/emailService');
 const { provisionStudent } = require('../services/studentProvisioning');
 const { escapeRegex } = require('../utils/escapeRegex');
+const { readPositiveInteger } = require('../utils/discoveryInput');
+const { isPublicPublication } = require('../utils/publicationAccess');
 const studentDocs = require('../services/studentDocumentStorage');
 const cloudinary = require('cloudinary').v2;
 
@@ -232,8 +237,9 @@ router.get('/students/:id/document', requirePermission(PERMISSIONS.DOCUMENTS_VIE
 
 router.post('/verify-student/:id', requirePermission(PERMISSIONS.STUDENTS_VERIFY), adminActionLimiter, async (req, res) => {
   try {
-    const { decision } = req.body;
+    const { decision } = req.body || {};
     const studentId = req.params.id;
+    if (!mongoose.isObjectIdOrHexString(studentId)) return res.status(400).json({ message: 'Invalid student ID.' });
 
     if (!['approve', 'reject'].includes(decision)) {
       return res.status(400).json({ message: 'Decision must be either "approve" or "reject".' });
@@ -259,10 +265,20 @@ router.post('/verify-student/:id', requirePermission(PERMISSIONS.STUDENTS_VERIFY
       });
     }
 
+    const previousStatus = student.status;
     student.status = decision === 'approve' ? 'approved' : 'rejected';
     student.verifiedAt = new Date();
     student.verifiedBy = req.user._id;
     await student.save();
+
+    await AuditEvent.create({
+      actor: req.user._id,
+      action: decision === 'approve' ? 'STUDENT_APPROVED' : 'STUDENT_REJECTED',
+      targetType: 'User',
+      targetId: String(student._id),
+      metadata: { decision, previousStatus },
+      ipAddress: req.ip || '',
+    });
 
     emitStudentStatusChanged(student._id, {
       status: student.status,
@@ -322,8 +338,9 @@ router.post('/verify-student/:id', requirePermission(PERMISSIONS.STUDENTS_VERIFY
 
 router.post('/student/:id/ban', requirePermission(PERMISSIONS.STUDENTS_SUSPEND), adminActionLimiter, async (req, res) => {
   try {
-    const { reason } = req.body;
+    const { reason } = req.body || {};
     const studentId = req.params.id;
+    if (!mongoose.isObjectIdOrHexString(studentId)) return res.status(400).json({ message: 'Invalid student ID.' });
 
     if (reason != null && (typeof reason !== 'string' || reason.trim().length > 500)) {
       return res.status(400).json({ message: 'Suspension reason must be text of at most 500 characters.' });
@@ -378,6 +395,7 @@ router.post('/student/:id/ban', requirePermission(PERMISSIONS.STUDENTS_SUSPEND),
 router.post('/student/:id/unban', requirePermission(PERMISSIONS.STUDENTS_SUSPEND), adminActionLimiter, async (req, res) => {
   try {
     const studentId = req.params.id;
+    if (!mongoose.isObjectIdOrHexString(studentId)) return res.status(400).json({ message: 'Invalid student ID.' });
     if (String(req.user._id) === String(studentId)) {
       return res.status(400).json({ message: 'Self-modification is prohibited.' });
     }
@@ -428,11 +446,52 @@ router.post('/student/:id/unban', requirePermission(PERMISSIONS.STUDENTS_SUSPEND
 router.delete('/student/:id', requireAdmin, adminActionLimiter, async (req, res) => {
   try {
     const studentId = req.params.id;
+    if (!mongoose.isObjectIdOrHexString(studentId)) return res.status(400).json({ message: 'Invalid student ID.' });
     if (String(req.user._id) === String(studentId)) {
       return res.status(400).json({ message: 'Deleting your own administrator account is prohibited.' });
     }
 
-    const student = await User.findOneAndDelete({ _id: studentId, role: 'student' });
+    const now = new Date();
+    const executeDeleteWork = async (session) => {
+      const opt = session ? { session } : {};
+      const student = await User.findOneAndDelete({ _id: studentId, role: 'student' }, opt);
+      if (!student) return null;
+      const user = student._id;
+      await Notification.deleteMany({ user }, opt);
+      await Feedback.deleteMany({ user }, opt);
+      await SearchSession.deleteMany({ scope: String(user) }, opt);
+      await PaperSummary.deleteMany({ owner: String(user) }, opt);
+      await Thesis.updateMany({ submittedBy: user }, { $unset: { submittedBy: 1 } }, opt);
+      await Thesis.updateMany({ upvotedBy: user }, { $pull: { upvotedBy: user }, $inc: { upvotes: -1 } }, opt);
+      await Thesis.updateMany({ upvotes: { $lt: 0 } }, { $set: { upvotes: 0 } }, opt);
+      await MembershipOrder.updateMany({ user, status: 'pending' }, { status: 'cancelled' }, opt);
+      await PaymentSubmission.updateMany({ user, status: { $in: ['submitted', 'under_review'] } }, {
+        status: 'rejected', rejectionReason: 'Student account deleted', reviewedBy: req.user._id, reviewedAt: now,
+      }, opt);
+      const cancellation = { status: 'cancelled', cancelledAt: now, cancellationReason: 'Student account deleted' };
+      await MembershipPeriod.updateMany({ user, status: 'active' }, { ...cancellation, cancelledBy: req.user._id }, opt);
+      await TrialGrant.updateMany({ user, status: 'active' }, cancellation, opt);
+      const [audit] = await AuditEvent.create([{
+        actor: req.user._id, action: 'STUDENT_DELETED', targetType: 'User', targetId: String(user),
+        metadata: student.idCardProof ? { documentCleanup: 'pending', documentReference: student.idCardProof } : {},
+        ipAddress: req.ip || '',
+      }], opt);
+      return { student, audit };
+    };
+
+    let deletion;
+    try {
+      deletion = await mongoose.connection.transaction(executeDeleteWork);
+    } catch (txErr) {
+      const isReplicaSetError =
+        txErr.message?.includes('replica set') ||
+        txErr.message?.includes('Transaction numbers are only allowed') ||
+        txErr.code === 20 ||
+        txErr.codeName === 'IllegalOperation';
+      if (!isReplicaSetError) throw txErr;
+      deletion = await executeDeleteWork(null);
+    }
+    const student = deletion?.student;
     if (!student) {
       return res.status(404).json({ message: 'Student not found or account is not an eligible student target.' });
     }
@@ -442,6 +501,18 @@ router.delete('/student/:id', requireAdmin, adminActionLimiter, async (req, res)
       studentId: String(student._id),
     });
     revokeUserSocketPrivileges(student._id);
+
+    if (student.idCardProof) {
+      try {
+        await studentDocs.removeDocument(student.idCardProof);
+        await AuditEvent.updateOne({ _id: deletion.audit._id }, {
+          $set: { 'metadata.documentCleanup': 'completed' }, $unset: { 'metadata.documentReference': 1 },
+        });
+      } catch (err) {
+        console.error('[Admin] Student document cleanup pending for audit', String(deletion.audit._id), err.message);
+        return res.status(202).json({ message: 'Student account removed. The verification document still needs a storage cleanup check.' });
+      }
+    }
 
     return res.json({ message: `Student account for ${student.name} permanently removed.` });
   } catch (err) {
@@ -501,7 +572,7 @@ router.get('/editors', requireAdmin, async (req, res) => {
 
 router.post('/editors', requireAdmin, adminActionLimiter, async (req, res) => {
   try {
-    const { email, permissions } = req.body;
+    const { email, permissions } = req.body || {};
 
     if (!email || typeof email !== 'string') {
       return res.status(400).json({ message: 'User email is required to appoint an editor.' });
@@ -541,6 +612,9 @@ router.post('/editors', requireAdmin, adminActionLimiter, async (req, res) => {
       targetUser.role = 'editor';
       targetUser.permissions = validPerms;
       targetUser.status = 'approved';
+      targetUser.isProfileComplete = true;
+      targetUser.banReason = '';
+      targetUser.statusBeforeBan = null;
       targetUser.roleChangedAt = new Date();
       targetUser.roleChangedBy = req.user._id;
       await targetUser.save();
@@ -721,7 +795,12 @@ router.delete('/editors/:id', requireAdmin, adminActionLimiter, async (req, res)
 
 router.get('/publications', requirePermission(PERMISSIONS.PUBLICATIONS_MODERATE), async (req, res) => {
   try {
-    const { status = 'all', q = '', page = 1, limit = 20 } = req.query;
+    const { status = 'all', q = '' } = req.query;
+    const cleanPage = readPositiveInteger(req.query.page, 1, 10000);
+    const cleanLimit = readPositiveInteger(req.query.limit, 20, 50);
+    if (!['all', 'pending', 'approved', 'rejected'].includes(status) || typeof q !== 'string' || q.length > 200 || !cleanPage || !cleanLimit) {
+      return res.status(400).json({ message: 'Enter a valid publication filter, search term, and page.' });
+    }
     const filter = {};
 
     if (status && status !== 'all') {
@@ -738,8 +817,6 @@ router.get('/publications', requirePermission(PERMISSIONS.PUBLICATIONS_MODERATE)
       ];
     }
 
-    const cleanPage = Math.max(1, parseInt(page, 10) || 1);
-    const cleanLimit = Math.min(50, Math.max(1, parseInt(limit, 10) || 20));
     const skip = (cleanPage - 1) * cleanLimit;
 
     const [publications, total, pendingCount] = await Promise.all([
@@ -747,7 +824,7 @@ router.get('/publications', requirePermission(PERMISSIONS.PUBLICATIONS_MODERATE)
         .populate('submittedBy', 'name email university')
         .populate('approvedBy', 'name email')
         .populate('rejectedBy', 'name email')
-        .sort({ isPinned: -1, createdAt: -1 })
+        .sort({ isPinned: -1, createdAt: -1, _id: -1 })
         .skip(skip)
         .limit(cleanLimit),
       Thesis.countDocuments(filter),
@@ -782,6 +859,7 @@ router.get('/pending-theses', requirePermission(PERMISSIONS.PUBLICATIONS_MODERAT
 
 router.put('/publications/:id/approve', requirePermission(PERMISSIONS.PUBLICATIONS_MODERATE), adminActionLimiter, async (req, res) => {
   try {
+    if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.status(400).json({ message: 'Invalid publication ID.' });
     const now = new Date();
     const thesis = await Thesis.findByIdAndUpdate(
       req.params.id,
@@ -798,7 +876,7 @@ router.put('/publications/:id/approve', requirePermission(PERMISSIONS.PUBLICATIO
       return res.status(404).json({ message: 'Publication not found.' });
     }
 
-    emitThesisUpdated(thesis);
+    emitThesisModerated(thesis);
 
     await AuditEvent.create({
       actor: req.user._id,
@@ -829,10 +907,17 @@ router.put('/publications/:id/approve', requirePermission(PERMISSIONS.PUBLICATIO
 
 router.put('/publications/:id/reject', requirePermission(PERMISSIONS.PUBLICATIONS_MODERATE), adminActionLimiter, async (req, res) => {
   try {
-    const { rejectionReason } = req.body;
-    if (!rejectionReason || !rejectionReason.trim()) {
+    if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.status(400).json({ message: 'Invalid publication ID.' });
+    const { rejectionReason } = req.body || {};
+    if (typeof rejectionReason !== 'string' || !rejectionReason.trim()) {
       return res.status(400).json({ message: 'A mandatory rejection reason is required.' });
     }
+
+    const existing = await Thesis.findById(req.params.id).select('status isApproved').lean();
+    if (!existing) {
+      return res.status(404).json({ message: 'Publication not found.' });
+    }
+    const wasPublic = isPublicPublication(existing);
 
     const now = new Date();
     const thesis = await Thesis.findByIdAndUpdate(
@@ -851,7 +936,7 @@ router.put('/publications/:id/reject', requirePermission(PERMISSIONS.PUBLICATION
       return res.status(404).json({ message: 'Publication not found.' });
     }
 
-    emitThesisUpdated(thesis);
+    emitThesisModerated(thesis, { wasPublic });
 
     await AuditEvent.create({
       actor: req.user._id,
@@ -882,6 +967,7 @@ router.put('/publications/:id/reject', requirePermission(PERMISSIONS.PUBLICATION
 
 router.delete('/publications/:id', requireAdmin, adminActionLimiter, async (req, res) => {
   try {
+    if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.status(400).json({ message: 'Invalid publication ID.' });
     const thesis = await Thesis.findByIdAndDelete(req.params.id);
     if (!thesis) {
       return res.status(404).json({
@@ -889,7 +975,7 @@ router.delete('/publications/:id', requireAdmin, adminActionLimiter, async (req,
       });
     }
 
-    emitToAdmins('admin:thesis_deleted', { thesisId: String(thesis._id) });
+    emitThesisDeleted(thesis);
 
     if (thesis.pdfStorageRef) {
       await thesisFileStorage.destroyThesisPdfIfUnused(thesis.pdfStorageRef, Thesis);
@@ -915,6 +1001,9 @@ router.delete('/publications/:id', requireAdmin, adminActionLimiter, async (req,
 router.get('/reports', requirePermission(PERMISSIONS.REPORTS_MODERATE), async (req, res) => {
   try {
     const { status } = req.query;
+    if (status !== undefined && !['all', 'pending', 'resolved', 'dismissed'].includes(status)) {
+      return res.status(400).json({ message: 'Invalid report status filter.' });
+    }
     const filter = status && status !== 'all' ? { status } : {};
     const reports = await Report.find(filter)
       .sort({ createdAt: -1 })
@@ -928,6 +1017,7 @@ router.get('/reports', requirePermission(PERMISSIONS.REPORTS_MODERATE), async (r
 
 router.put('/reports/:id', requirePermission(PERMISSIONS.REPORTS_MODERATE), adminActionLimiter, async (req, res) => {
   try {
+    if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.status(400).json({ message: 'Invalid report ID.' });
     const { status, adminNotes } = req.body || {};
     if (status !== undefined && !['pending', 'resolved', 'dismissed'].includes(status)) {
       return res.status(400).json({ message: 'Status must be pending, resolved or dismissed.' });
@@ -948,6 +1038,15 @@ router.put('/reports/:id', requirePermission(PERMISSIONS.REPORTS_MODERATE), admi
     }
 
     await report.save();
+    await AuditEvent.create({
+      actor: req.user._id,
+      action: 'report.updated',
+      targetType: 'Report',
+      targetId: String(report._id),
+      metadata: { status: report.status },
+      ipAddress: req.ip || '',
+    });
+    emitToAdmins('admin:report_updated', { reportId: String(report._id) });
     return res.json({ message: 'Report updated.', report });
   } catch (err) {
     console.error('[Admin] Report update error:', err);
@@ -959,6 +1058,10 @@ router.put('/reports/:id', requirePermission(PERMISSIONS.REPORTS_MODERATE), admi
 router.get('/payments', requirePermission(PERMISSIONS.PAYMENTS_VIEW), async (req, res) => {
   try {
     const { status, search } = req.query;
+    if ((status !== undefined && !['all', 'submitted', 'under_review', 'approved', 'rejected'].includes(status)) ||
+        (search !== undefined && (typeof search !== 'string' || search.length > 100))) {
+      return res.status(400).json({ message: 'Enter a valid payment status and search term.' });
+    }
     const filter = {};
 
     if (status && status !== 'all') {
@@ -989,12 +1092,17 @@ router.get('/payments', requirePermission(PERMISSIONS.PAYMENTS_VIEW), async (req
 
 router.post('/payments/:id/approve', requirePermission(PERMISSIONS.PAYMENTS_REVIEW), paymentActionLimiter, adminActionLimiter, async (req, res) => {
   try {
-    const adminNotes = (req.body?.adminNotes || req.body?.adminInstructions || req.body?.notes || '').trim();
+    const body = req.body || {};
+    const notes = body.adminNotes ?? body.adminInstructions ?? body.notes ?? '';
+    if (!mongoose.isObjectIdOrHexString(req.params.id) || typeof notes !== 'string' || notes.length > 1000) {
+      return res.status(400).json({ message: 'Enter a valid payment and notes of up to 1,000 characters.' });
+    }
+    const adminNotes = notes.trim();
 
     const isStatementVerified =
-      req.body.verifiedInMerchantStatement === true ||
-      req.body.merchantStatementVerified === true ||
-      req.body.verifiedAgainstStatement === true;
+      body.verifiedInMerchantStatement === true ||
+      body.merchantStatementVerified === true ||
+      body.verifiedAgainstStatement === true;
 
     if (!isStatementVerified) {
       return res.status(400).json({
@@ -1067,7 +1175,7 @@ router.post('/payments/:id/approve', requirePermission(PERMISSIONS.PAYMENTS_REVI
       const sessionOpt = activeSession ? { session: activeSession } : {};
 
       const sub = await PaymentSubmission.findOneAndUpdate(
-        { _id: req.params.id, status: { $in: ['submitted', 'under_review'] } },
+        { _id: req.params.id, normalizedTrxId: existingSubmission.normalizedTrxId, status: { $in: ['submitted', 'under_review'] } },
         {
           status: 'approved',
           adminInstructions: adminNotes || existingSubmission.adminInstructions || '',
@@ -1269,8 +1377,8 @@ router.post('/payments/:id/approve', requirePermission(PERMISSIONS.PAYMENTS_REVI
 
 router.post('/payments/:id/reject', requirePermission(PERMISSIONS.PAYMENTS_REVIEW), paymentActionLimiter, adminActionLimiter, async (req, res) => {
   try {
-    const { rejectionReason } = req.body;
-    if (!rejectionReason || !rejectionReason.trim()) {
+    const { rejectionReason } = req.body || {};
+    if (!mongoose.isObjectIdOrHexString(req.params.id) || typeof rejectionReason !== 'string' || !rejectionReason.trim() || rejectionReason.length > 1000) {
       return res.status(400).json({ message: 'A mandatory rejection reason must be recorded.' });
     }
 
@@ -1321,8 +1429,8 @@ router.post('/payments/:id/reject', requirePermission(PERMISSIONS.PAYMENTS_REVIE
 
 router.post('/payments/:id/request-correction', requirePermission(PERMISSIONS.PAYMENTS_REVIEW), paymentActionLimiter, adminActionLimiter, async (req, res) => {
   try {
-    const { adminInstructions } = req.body;
-    if (!adminInstructions || !adminInstructions.trim()) {
+    const { adminInstructions } = req.body || {};
+    if (!mongoose.isObjectIdOrHexString(req.params.id) || typeof adminInstructions !== 'string' || !adminInstructions.trim() || adminInstructions.length > 1000) {
       return res.status(400).json({ message: 'Correction instructions are required.' });
     }
 

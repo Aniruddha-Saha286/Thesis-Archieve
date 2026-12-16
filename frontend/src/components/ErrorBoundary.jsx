@@ -53,18 +53,18 @@ export default class ErrorBoundary extends React.Component {
             <div className="bg-white border border-[#E2DFD8] rounded-sm p-6 shadow-sm space-y-4">
               <div className="flex items-center gap-2 text-amber-700 font-mono-meta text-xs uppercase tracking-wider font-semibold">
                 <AlertTriangle className="w-4 h-4 shrink-0" />
-                <span>Runtime Application Exception</span>
+                <span>Something went wrong</span>
               </div>
 
               <h1 className="font-serif-title text-2xl text-[#1C1B18] leading-tight">
-                An unexpected interface error interrupted this session
+                An unexpected page error interrupted this view
               </h1>
 
               <p className="text-xs text-[#524F47] leading-relaxed">
-                The interface encountered a rendering exception. You can reload the page or reset the local session cache to return to the identity authentication gateway.
+                This screen hit an unexpected problem. You can reload the page or clear your local session cache and return to sign in.
               </p>
 
-              {this.state.error && (
+              {import.meta.env.DEV && this.state.error && (
                 <div className="p-3 bg-[#FAF9F5] border border-[#E2DFD8] rounded-xs font-mono-meta text-[11px] text-red-700 overflow-x-auto whitespace-pre-wrap">
                   {this.state.error.toString()}
                 </div>

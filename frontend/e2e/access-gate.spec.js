@@ -12,6 +12,7 @@ async function fixtures(page, { role = 'student', status = 'approved', enabled =
         ? { status: 503, json: { code: 'STATUS_UNAVAILABLE' } }
         : { json: { maintenance: state.enabled, enabled: state.enabled, message: 'Scheduled maintenance fixture' } });
     }
+    if (path === '/api/admin/system/maintenance') return route.fulfill({ json: { enabled: state.enabled, message: 'Scheduled maintenance fixture' } });
     if (path === '/api/auth/me' || path === '/api/auth/complete-profile') {
       if (path === '/api/auth/complete-profile') {
         state.application = {
@@ -174,4 +175,65 @@ test('Admin Desk creates a verified student and requests the selected membership
   await expect(page.getByText('New Scholar can now sign in with scholar@example.edu.')).toBeVisible();
   await expect(page.getByText('New Scholar', { exact: true }).filter({ visible: true })).toBeVisible();
   expect(submitted).toMatchObject({ planCode: 'pro_max_12m', grantReason: 'Institutional research grant', email: 'scholar@example.edu' });
+});
+
+test('Admin Desk reads the flat maintenance status and the update response', async ({ page }) => {
+  await fixtures(page, { role: 'admin' });
+  await page.route('**/api/admin/system/maintenance', route => {
+    if (route.request().method() === 'PUT') {
+      expect(route.request().postDataJSON().enabled).toBe(false);
+      return route.fulfill({ json: { message: 'Resumed', status: { enabled: false, message: 'Scheduled work finished' } } });
+    }
+    return route.fulfill({ json: { enabled: true, message: 'Scheduled maintenance fixture' } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: /^System/ }).click();
+  await expect(page.getByText('MAINTENANCE MODE IS CURRENTLY ACTIVE')).toBeVisible();
+  await page.getByRole('button', { name: 'Resume Public Operations' }).click();
+  await page.getByRole('button', { name: 'Resume Public Operations' }).last().click();
+  await expect(page.getByText('MAINTENANCE MODE IS OFF')).toBeVisible();
+});
+
+test('approved students can read saved papers offline and rejoin the site', async ({ page, context }) => {
+  await fixtures(page, { enabled: false });
+  await page.addInitScript(() => localStorage.setItem('tta:offline:v1:fixture-student', JSON.stringify({
+    papers: [{ paperId: 'offline-paper', title: 'Saved coastal study', notes: 'Read chapter two.' }],
+  })));
+  await page.route('**/api/user/saved-papers', route => route.fulfill({
+    json: [{ paperId: 'offline-paper', title: 'Saved coastal study', notes: 'Read chapter two.' }],
+  }));
+  await page.goto('/');
+  await expect(page.getByRole('navigation', { name: 'Main navigation' }).filter({ visible: true })).toBeVisible();
+  await context.setOffline(true);
+  await expect(page.getByRole('heading', { name: 'Offline saved papers' })).toBeVisible();
+  await expect(page.getByText('Read chapter two.')).toBeVisible();
+  await context.setOffline(false);
+  await expect(page.getByRole('navigation', { name: 'Main navigation' }).filter({ visible: true })).toBeVisible();
+});
+
+test('Theses pagination keeps the selected page and rejected students can be re-approved', async ({ page }) => {
+  await fixtures(page, { role: 'admin', enabled: false });
+  let student = { _id: 'fixture-rejected', name: 'Rejected Scholar', role: 'student', status: 'rejected', isProfileComplete: true };
+  await page.route('**/api/admin/students', route => route.fulfill({ json: [
+    student, { _id: 'fixture-editor', name: 'Editorial Staff', role: 'editor', status: 'approved', isProfileComplete: true },
+  ] }));
+  await page.route('**/api/admin/verify-student/fixture-rejected', route => {
+    expect(route.request().postDataJSON().decision).toBe('approve');
+    student = { ...student, status: 'approved' };
+    return route.fulfill({ json: { student } });
+  });
+  await page.route('**/api/admin/publications?**', route => {
+    const number = Number(new URL(route.request().url()).searchParams.get('page'));
+    return route.fulfill({ json: { publications: [{ _id: 'paper-' + number, title: 'Thesis page ' + number, status: 'approved' }], page: number, total: 21 } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Theses', exact: true }).click();
+  const pagination = page.getByRole('navigation', { name: 'Theses pagination' });
+  await pagination.getByRole('button', { name: 'Next' }).click();
+  await expect(pagination).toContainText('Page 2 of 2');
+  await expect(page.getByText('Thesis page 2', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: /^Students/ }).click();
+  await page.getByRole('button', { name: 'Rejected', exact: true }).click();
+  await page.getByRole('button', { name: 'Re-approve' }).filter({ visible: true }).click();
+  await expect(page.getByText('Rejected Scholar', { exact: true }).filter({ visible: true })).toHaveCount(0);
 });

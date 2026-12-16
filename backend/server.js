@@ -124,7 +124,7 @@ app.get('/api/health', (req, res) => {
 });
 
 const systemRoutes = require('./routes/system');
-const { identifyOptionalAccount } = require('./middleware/auth');
+const { identifyOptionalAccount, authenticateToken, requireApproved } = require('./middleware/auth');
 const { checkMaintenance } = require('./middleware/maintenanceMiddleware');
 
 app.use('/api/system', systemRoutes);
@@ -147,7 +147,7 @@ app.use('/api/research', require('./routes/research'));
 app.use('/api/feedback', feedbackRoutes);
 
 const { searchGlobalDatasets } = require('./services/datasetDiscoveryService');
-app.get('/api/datasets', async (req, res) => {
+app.get('/api/datasets', authenticateToken, requireApproved, async (req, res) => {
   try {
     const { q, query, page = 1, limit = 15 } = req.query;
     const value = q ?? query ?? '';

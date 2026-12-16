@@ -146,6 +146,15 @@ const openAccessFinderLimiter = rateLimit({
   },
 });
 
+const publicationReportLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: 5,
+  keyGenerator: memberOrAddressKey,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { message: 'Too many reports in a short time. Please try again in a few minutes.' },
+});
+
 const adminActionLimiter = rateLimit({
   windowMs: 1 * 60 * 1000,
   max: 60,
@@ -170,6 +179,7 @@ module.exports = {
   adminActionLimiter,
   fullTextLimiter,
   openAccessFinderLimiter,
+  publicationReportLimiter,
   memberOrAddressKey,
   generalLimitPerMinute,
 };

@@ -118,6 +118,19 @@
 .archive-sign-in p:not([role]) { color: var(--archive-muted); }
 .archive-sign-in .archive-intent { color: var(--archive-accent); font-weight: 600; }
 .archive-google { display: grid; gap: 6px; max-width: 100%; font-size: .83rem; }
+.archive-google, .archive-google iframe { color-scheme: light; }
+.dark .archive-google, .dark .archive-google iframe { color-scheme: dark; }
+@media (max-width: 639px) {
+  .research-header nav button, .archive-header-actions :is(button, a) {
+    min-block-size: 44px;
+    min-inline-size: 44px;
+  }
+  .research-header-actions :is(button, a), .research-header > div > div > button {
+    min-block-size: 44px;
+    min-inline-size: 38px;
+  }
+  .research-header-actions { gap: .25rem; }
+}
 .archive-picture {
   position: relative;
   min-height: 460px;

@@ -6,7 +6,8 @@ const Report = require('../models/Report');
 const TrialGrant = require('../models/TrialGrant');
 const User = require('../models/User');
 const Notification = require('../models/Notification');
-const { authenticateToken, optionalAuth, requireAdmin } = require('../middleware/auth');
+const AuditEvent = require('../models/AuditEvent');
+const { authenticateToken, requireApproved, requireAdmin } = require('../middleware/auth');
 const { requirePermission, PERMISSIONS } = require('../middleware/rbac');
 const { orchestrateScholarlySearch } = require('../services/searchOrchestrator');
 const { validateAndGetSession, normalizePublicationType } = require('../services/searchSessionManager');
@@ -19,9 +20,11 @@ const { getDhakaDateString } = require('../utils/dhakaDate');
 const {
   emitThesisCreated,
   emitThesisUpdated,
+  emitThesisModerated,
   emitThesisDeleted,
   emitThesisPinned,
   emitToAdmins,
+  emitAdminNotification,
   emitToUser,
 } = require('../socket');
 const {
@@ -29,9 +32,9 @@ const {
   releaseReservedCredit,
   createSearchContextId,
   isAlreadyBilled,
-  guestSearchStore,
 } = require('../services/usageReservationService');
-const { summaryGenerationLimiter, fullTextLimiter, openAccessFinderLimiter } = require('../middleware/rateLimit');
+const { summaryGenerationLimiter, fullTextLimiter, openAccessFinderLimiter, publicationReportLimiter } = require('../middleware/rateLimit');
+const { isPublicPublication, canReadPublication } = require('../utils/publicationAccess');
 const { readPaperFullText } = require('../services/fullTextService');
 const { findOpenAccessPdf } = require('../services/openAccessFinder');
 const { fullTextMessage, isRetryableFullTextReason } = require('../utils/fullTextMessages');
@@ -45,9 +48,8 @@ const {
   isValidDocumentUrl,
 } = require('../utils/urlValidator');
 
-router.get('/', optionalAuth, async (req, res) => {
-  let reservedUserCredit = false;
-  let reservedGuestCredit = false;
+router.get('/', authenticateToken, requireApproved, async (req, res) => {
+  let reservedCredit = false;
 
   try {
     const queryValidation = parseAndValidateThesisQuery(req.query);
@@ -69,27 +71,21 @@ router.get('/', optionalAuth, async (req, res) => {
       isSearchInquiry,
     } = queryValidation;
 
-    const scope = req.user ? String(req.user._id) : (req.ip || 'guest');
+    const scope = String(req.user._id);
     const existingSessionValidation = await validateAndGetSession(cleanSessionId, scope, searchTerm, filters, sortOrder);
     const hasValidSession = existingSessionValidation.valid;
 
     const todayDhaka = getDhakaDateString(new Date());
-    let entitlements = null;
-    let canAccessDataset = false;
-    let searchLimit = 10;
-
-    if (req.user) {
-      entitlements = await getEffectiveEntitlements(req.user._id);
-      canAccessDataset = Boolean(entitlements.quotas.canAccessPaperDatasets);
-      searchLimit = entitlements.quotas.dailySearchLimit;
-    }
+    const entitlements = await getEffectiveEntitlements(req.user._id);
+    const canAccessDataset = Boolean(entitlements.quotas.canAccessPaperDatasets);
+    const searchLimit = entitlements.quotas.dailySearchLimit;
 
     const effectiveContextId = cleanContextId || (hasValidSession ? cleanSessionId : createSearchContextId());
 
     const alreadyBilledForContext = isAlreadyBilled(scope, 'search', effectiveContextId, todayDhaka);
     const isBillableAction = Boolean(isSearchInquiry && !hasValidSession && cleanPage === 1 && !alreadyBilledForContext);
 
-    let searchQuota = { limit: 'unlimited', used: 0, remaining: 'unlimited', plan: 'guest' };
+    let searchQuota;
 
     if (isBillableAction) {
       const reservation = await reserveUsage({
@@ -102,48 +98,34 @@ router.get('/', optionalAuth, async (req, res) => {
       });
 
       if (!reservation.allowed) {
-        const planLabel = entitlements ? entitlements.label : 'Standard Free Plan';
         return res.status(403).json({
-          message: `Daily search limit reached. You have completed ${searchLimit}/${searchLimit} searches today on the ${planLabel}. Upgrade to Premium or activate your 7-day free trial for unlimited daily searches.`,
+          message: `Daily search limit reached. You have completed ${searchLimit}/${searchLimit} searches today on the ${entitlements.label}. Upgrade to Premium for unlimited daily searches.`,
           code: 'SEARCH_QUOTA_EXCEEDED',
           limit: searchLimit,
           used: reservation.used,
           remaining: 0,
-          plan: entitlements ? entitlements.plan : 'guest',
+          plan: entitlements.plan,
           resetsAt: 'Midnight 00:00 (Asia/Dhaka)',
         });
       }
 
-      if (reservation.billed) {
-        reservedUserCredit = Boolean(req.user);
-        reservedGuestCredit = !req.user;
-      }
+      reservedCredit = reservation.billed;
 
       searchQuota = {
         limit: searchLimit === null ? 'unlimited' : searchLimit,
         used: reservation.count,
         remaining: reservation.remaining,
-        plan: entitlements ? entitlements.plan : 'guest',
+        plan: entitlements.plan,
         resetsAt: 'Midnight 00:00 (Asia/Dhaka)',
       };
     } else {
-      let currentUsed = 0;
-      if (req.user) {
-        if (!req.user.dailySearchUsage || req.user.dailySearchUsage.date !== todayDhaka) {
-          currentUsed = 0;
-        } else {
-          currentUsed = req.user.dailySearchUsage.count || 0;
-        }
-      } else {
-        const gu = guestSearchStore.get(scope);
-        currentUsed = (gu && gu.date === todayDhaka) ? gu.count : 0;
-      }
+      const currentUsed = req.user.dailySearchUsage?.date === todayDhaka ? req.user.dailySearchUsage.count || 0 : 0;
 
       searchQuota = {
         limit: searchLimit === null ? 'unlimited' : searchLimit,
         used: currentUsed,
         remaining: searchLimit !== null ? Math.max(0, searchLimit - currentUsed) : 'unlimited',
-        plan: entitlements ? entitlements.plan : 'guest',
+        plan: entitlements.plan,
         resetsAt: 'Midnight 00:00 (Asia/Dhaka)',
       };
     }
@@ -160,7 +142,7 @@ router.get('/', optionalAuth, async (req, res) => {
         scope,
       });
     } catch (searchErr) {
-      if (reservedUserCredit || reservedGuestCredit) {
+      if (reservedCredit) {
         await releaseReservedCredit({
           user: req.user,
           scope,
@@ -172,7 +154,7 @@ router.get('/', optionalAuth, async (req, res) => {
       throw searchErr;
     }
 
-    if (searchResult && searchResult.totalTechnicalFailure && (reservedUserCredit || reservedGuestCredit)) {
+    if (searchResult && searchResult.totalTechnicalFailure && reservedCredit) {
       await releaseReservedCredit({
         user: req.user,
         scope,
@@ -180,8 +162,6 @@ router.get('/', optionalAuth, async (req, res) => {
         idempotencyKey: effectiveContextId,
         dateStr: todayDhaka,
       });
-      reservedUserCredit = false;
-      reservedGuestCredit = false;
       searchQuota.used = Math.max(0, searchQuota.used - 1);
       if (searchQuota.remaining !== 'unlimited') {
         searchQuota.remaining = Math.min(searchLimit, searchQuota.remaining + 1);
@@ -220,7 +200,7 @@ router.get('/', optionalAuth, async (req, res) => {
   }
 });
 
-router.get('/publishers/list', async (req, res) => {
+router.get('/publishers/list', authenticateToken, requireApproved, async (req, res) => {
   try {
     const publishersFromDb = await Thesis.aggregate([
       { $match: { status: 'approved' } },
@@ -258,30 +238,14 @@ router.get('/publishers/list', async (req, res) => {
   }
 });
 
-router.get('/:id', optionalAuth, async (req, res) => {
+router.get('/:id', authenticateToken, requireApproved, async (req, res) => {
   try {
     const { id } = req.params;
 
     if (mongoose.Types.ObjectId.isValid(id)) {
       const doc = await Thesis.findById(id).lean();
-      if (!doc) {
+      if (!canReadPublication(req.user, doc)) {
         return res.status(404).json({ message: 'Scholarly publication not found in archive.' });
-      }
-
-      const isApproved = doc.status === 'approved' || doc.isApproved === true;
-      if (!isApproved) {
-        const isStaff = req.user && (
-          req.user.role === 'admin' ||
-          (req.user.role === 'editor' && Array.isArray(req.user.permissions) && (
-            req.user.permissions.includes(PERMISSIONS.PUBLICATIONS_MODERATE) ||
-            req.user.permissions.includes(PERMISSIONS.DOCUMENTS_VIEW)
-          ))
-        );
-        const isSubmitter = req.user && doc.submittedBy && String(doc.submittedBy) === String(req.user._id);
-
-        if (!isStaff && !isSubmitter) {
-          return res.status(404).json({ message: 'Scholarly publication not found in archive.' });
-        }
       }
 
       const directPdf = doc.pdfUrl && doc.pdfUrl.trim() ? doc.pdfUrl.trim() : null;
@@ -346,17 +310,8 @@ router.get('/:id', optionalAuth, async (req, res) => {
   }
 });
 
-router.get('/:id/datasets', optionalAuth, async (req, res) => {
+router.get('/:id/datasets', authenticateToken, requireApproved, async (req, res) => {
   try {
-    if (!req.user) {
-      return res.status(403).json({
-        message: 'Dataset access for publications is reserved for Premium members. Please sign in and upgrade to Premium or activate your 7-day free trial.',
-        code: 'FEATURE_LOCKED',
-        feature: 'datasets',
-        plan: 'guest',
-      });
-    }
-
     const entitlements = await getEffectiveEntitlements(req.user._id);
     if (!entitlements.quotas.canAccessPaperDatasets) {
       return res.status(403).json({
@@ -394,20 +349,8 @@ router.get('/:id/datasets', optionalAuth, async (req, res) => {
     if (mongoose.Types.ObjectId.isValid(id)) {
       const doc = await Thesis.findById(id).lean();
       if (doc) {
-        const isApproved = doc.status === 'approved' || doc.isApproved === true;
-        if (!isApproved) {
-          const isStaff = req.user && (
-            req.user.role === 'admin' ||
-            (req.user.role === 'editor' && Array.isArray(req.user.permissions) && (
-              req.user.permissions.includes(PERMISSIONS.PUBLICATIONS_MODERATE) ||
-              req.user.permissions.includes(PERMISSIONS.DOCUMENTS_VIEW)
-            ))
-          );
-          const isSubmitter = req.user && doc.submittedBy && String(doc.submittedBy) === String(req.user._id);
-
-          if (!isStaff && !isSubmitter) {
-            return res.status(404).json({ message: 'Scholarly publication not found in archive.' });
-          }
+        if (!canReadPublication(req.user, doc)) {
+          return res.status(404).json({ message: 'Scholarly publication not found in archive.' });
         }
 
         doi = doc.doi || null;
@@ -481,38 +424,13 @@ router.get('/:id/datasets', optionalAuth, async (req, res) => {
   }
 });
 
-function canSeeUnapprovedPaper(user, doc) {
-  if (!doc) return false;
-  if (doc.status === 'approved' || doc.isApproved === true) return true;
-  if (!user) return false;
-  if (user.role === 'admin') return true;
-  if (
-    user.role === 'editor' &&
-    Array.isArray(user.permissions) &&
-    (user.permissions.includes(PERMISSIONS.PUBLICATIONS_MODERATE) || user.permissions.includes(PERMISSIONS.DOCUMENTS_VIEW))
-  ) {
-    return true;
-  }
-  return Boolean(doc.submittedBy && String(doc.submittedBy) === String(user._id));
-}
-
-router.post('/:id/summary', summaryGenerationLimiter, optionalAuth, async (req, res) => {
+router.post('/:id/summary', authenticateToken, requireApproved, summaryGenerationLimiter, async (req, res) => {
   try {
     const isEnabled = process.env.PAPER_SUMMARIZER_ENABLED !== 'false';
     if (!isEnabled) {
       return res.status(200).json({
         enabled: false,
         message: 'Quick Summary is currently disabled by administrator configuration.',
-      });
-    }
-
-    if (!req.user) {
-      return res.status(403).json({
-        enabled: true,
-        error: true,
-        code: 'FEATURE_LOCKED',
-        feature: 'paper_summary',
-        message: 'Sign in and start your 7-day trial or a Premium membership to use Quick Summary.',
       });
     }
 
@@ -534,7 +452,7 @@ router.post('/:id/summary', summaryGenerationLimiter, optionalAuth, async (req, 
     if (mongoose.Types.ObjectId.isValid(id)) {
       const localDoc = await Thesis.findById(id).lean();
       if (localDoc) {
-        if (!canSeeUnapprovedPaper(req.user, localDoc)) {
+        if (!canReadPublication(req.user, localDoc)) {
           return res.status(404).json({ message: 'Scholarly publication not found in archive.' });
         }
         paper = {
@@ -584,23 +502,13 @@ router.post('/:id/summary', summaryGenerationLimiter, optionalAuth, async (req, 
   }
 });
 
-router.get('/:id/summary', summaryGenerationLimiter, optionalAuth, async (req, res) => {
+router.get('/:id/summary', authenticateToken, requireApproved, summaryGenerationLimiter, async (req, res) => {
   try {
     const isEnabled = process.env.PAPER_SUMMARIZER_ENABLED !== 'false';
     if (!isEnabled) {
       return res.status(200).json({
         enabled: false,
         message: 'Quick Summary is currently disabled by administrator configuration.',
-      });
-    }
-
-    if (!req.user) {
-      return res.status(403).json({
-        enabled: true,
-        error: true,
-        code: 'FEATURE_LOCKED',
-        feature: 'paper_summary',
-        message: 'Sign in and start your 7-day trial or a Premium membership to use Quick Summary.',
       });
     }
 
@@ -623,7 +531,7 @@ router.get('/:id/summary', summaryGenerationLimiter, optionalAuth, async (req, r
     if (mongoose.Types.ObjectId.isValid(id)) {
       const doc = await Thesis.findById(id).lean();
       if (doc) {
-        if (!canSeeUnapprovedPaper(req.user, doc)) {
+        if (!canReadPublication(req.user, doc)) {
           return res.status(404).json({ message: 'Scholarly publication not found in archive.' });
         }
         paper = doc;
@@ -670,11 +578,8 @@ router.get('/:id/summary', summaryGenerationLimiter, optionalAuth, async (req, r
   }
 });
 
-router.get('/open-access/find', openAccessFinderLimiter, optionalAuth, async (req, res) => {
+router.get('/open-access/find', authenticateToken, requireApproved, openAccessFinderLimiter, async (req, res) => {
   try {
-    if (!req.user) {
-      return res.status(401).json({ message: 'Sign in to look for a free PDF.' });
-    }
     const doi = String(req.query.doi || '').trim().slice(0, 300);
     if (!doi) {
       return res.status(400).json({ found: false, reason: 'invalid_doi', message: 'This paper has no DOI, so a free copy cannot be looked up.' });
@@ -700,16 +605,8 @@ router.get('/open-access/find', openAccessFinderLimiter, optionalAuth, async (re
   }
 });
 
-router.post('/:id/full-text', fullTextLimiter, optionalAuth, async (req, res) => {
+router.post('/:id/full-text', authenticateToken, requireApproved, fullTextLimiter, async (req, res) => {
   try {
-    if (!req.user) {
-      return res.status(403).json({
-        code: 'FEATURE_LOCKED',
-        feature: 'paper_full_text',
-        message: 'Sign in and start your 7-day trial or a Premium membership to read limitations from the full paper.',
-      });
-    }
-
     const entitlements = await getEffectiveEntitlements(req.user._id);
     const quotas = entitlements && entitlements.quotas;
     if (!quotas || entitlements.plan === 'free' || quotas.canUsePaperSummarizer === false || quotas.canAccessFullTextSummary !== true) {
@@ -728,7 +625,7 @@ router.post('/:id/full-text', fullTextLimiter, optionalAuth, async (req, res) =>
     if (mongoose.Types.ObjectId.isValid(id)) {
       const localDoc = await Thesis.findById(id).lean();
       if (localDoc) {
-        if (!canSeeUnapprovedPaper(req.user, localDoc)) {
+        if (!canReadPublication(req.user, localDoc)) {
           return res.status(404).json({ message: 'Scholarly publication not found in archive.' });
         }
         pdfUrl = localDoc.pdfUrl && String(localDoc.pdfUrl).trim() ? String(localDoc.pdfUrl).trim() : '';
@@ -779,10 +676,12 @@ router.post('/:id/full-text', fullTextLimiter, optionalAuth, async (req, res) =>
   }
 });
 
-router.get('/datasets/discover', optionalAuth, async (req, res) => {
+router.get('/datasets/discover', authenticateToken, requireApproved, async (req, res) => {
   try {
     const { q, query, page = 1, limit = 15 } = req.query;
-    const searchTerm = (q || query || '').trim();
+    const term = q ?? query ?? '';
+    if (typeof term !== 'string' || term.length > 300) return res.status(400).json({ message: 'Enter one dataset search query of up to 300 characters.' });
+    const searchTerm = term.trim();
     const result = await searchGlobalDatasets({ query: searchTerm, page, limit });
     return res.json(result);
   } catch (err) {
@@ -791,7 +690,7 @@ router.get('/datasets/discover', optionalAuth, async (req, res) => {
   }
 });
 
-router.post('/cite', (req, res) => {
+router.post('/cite', authenticateToken, requireApproved, (req, res) => {
   try {
     const record = (req.body && req.body.record) ? req.body.record : req.body;
     if (!record || !record.title) {
@@ -814,18 +713,22 @@ router.post('/cite', (req, res) => {
   }
 });
 
-router.post('/:id/report', optionalAuth, async (req, res) => {
+router.post('/:id/report', authenticateToken, requireApproved, publicationReportLimiter, async (req, res) => {
   try {
-    const { issueType, description, userEmail, title } = req.body || {};
+    const { issueType, description, title } = req.body || {};
+    const cleanIssueType = typeof issueType === 'string' ? issueType : '';
+    const cleanDescription = typeof description === 'string' ? description.trim().slice(0, 2000) : '';
+    const cleanTitle = typeof title === 'string' && title.trim() ? title.trim().slice(0, 300) : 'Scholarly Publication';
     const newReport = new Report({
       recordId: String(req.params.id).slice(0, 200),
-      title: String(title || 'Scholarly Publication').slice(0, 300),
-      issueType: normalizeReportIssueType(issueType),
-      description: String(description || '').trim().slice(0, 2000) || 'No details were given.',
-      reportedBy: req.user ? req.user.email : (userEmail || 'anonymous'),
+      title: cleanTitle,
+      issueType: normalizeReportIssueType(cleanIssueType),
+      description: cleanDescription || 'No details were given.',
+      reportedBy: req.user.email,
       status: 'pending',
     });
     await newReport.save();
+    emitToAdmins('admin:report_updated', { reportId: String(newReport._id) });
 
     emailService.notifyAdminNewReport({
       reportId: newReport._id,
@@ -836,7 +739,7 @@ router.post('/:id/report', optionalAuth, async (req, res) => {
       title: newReport.title,
     }).catch((err) => console.error('[EmailService] Report notification error:', err.message));
 
-    const reporterEmail = req.user?.email || (typeof userEmail === 'string' && userEmail.includes('@') ? userEmail.trim() : null);
+    const reporterEmail = req.user?.email;
     if (reporterEmail) {
       emailService.notifyUserReportSubmitted({
         userEmail: reporterEmail,
@@ -859,7 +762,7 @@ router.post('/:id/report', optionalAuth, async (req, res) => {
         await adminNotif.save();
         emitToUser(String(adminUser._id), 'notification:new', adminNotif);
       }
-      emitToAdmins('notification:new', notifPayload);
+      emitAdminNotification(notifPayload, adminUser ? [String(adminUser._id)] : []);
     } catch (notifErr) {
       console.error('[Thesis] In-app notification error:', notifErr.message);
     }
@@ -875,7 +778,7 @@ router.post('/:id/report', optionalAuth, async (req, res) => {
   }
 });
 
-router.post('/:id/upvote', authenticateToken, async (req, res) => {
+router.post('/:id/upvote', authenticateToken, requireApproved, async (req, res) => {
   try {
     const rawId = req.params.id;
     if (!rawId) {
@@ -904,7 +807,7 @@ router.post('/:id/upvote', authenticateToken, async (req, res) => {
       });
     }
 
-    if (thesis.status !== 'approved' && !thesis.isApproved) {
+    if (!isPublicPublication(thesis)) {
       return res.status(404).json({ message: 'Scholarly publication not found in archive.' });
     }
     const userIdStr = req.user._id.toString();
@@ -913,9 +816,10 @@ router.post('/:id/upvote', authenticateToken, async (req, res) => {
     );
 
     let updatedThesis;
+    let hasUpvoted = !alreadyUpvoted;
     if (alreadyUpvoted) {
-      updatedThesis = await Thesis.findByIdAndUpdate(
-        thesis._id,
+      updatedThesis = await Thesis.findOneAndUpdate(
+        { _id: thesis._id, upvotedBy: req.user._id },
         {
           $pull: { upvotedBy: req.user._id },
           $inc: { upvotes: -1 },
@@ -923,8 +827,8 @@ router.post('/:id/upvote', authenticateToken, async (req, res) => {
         { new: true }
       );
     } else {
-      updatedThesis = await Thesis.findByIdAndUpdate(
-        thesis._id,
+      updatedThesis = await Thesis.findOneAndUpdate(
+        { _id: thesis._id, upvotedBy: { $ne: req.user._id } },
         {
           $addToSet: { upvotedBy: req.user._id },
           $inc: { upvotes: 1 },
@@ -933,8 +837,18 @@ router.post('/:id/upvote', authenticateToken, async (req, res) => {
       );
     }
 
+    if (!updatedThesis) {
+      updatedThesis = await Thesis.findById(thesis._id);
+      if (!updatedThesis) {
+        return res.status(404).json({ message: 'Scholarly publication not found in archive.' });
+      }
+      hasUpvoted = (updatedThesis.upvotedBy || []).some(
+        (uid) => (uid?._id ? uid._id.toString() : uid.toString()) === userIdStr
+      );
+    }
+
     const finalUpvotes = Math.max(0, updatedThesis.upvotes || 0);
-    if (updatedThesis.upvotes < 0) {
+    if ((updatedThesis.upvotes || 0) < 0) {
       await Thesis.findByIdAndUpdate(thesis._id, { upvotes: 0 });
     }
 
@@ -943,7 +857,7 @@ router.post('/:id/upvote', authenticateToken, async (req, res) => {
     return res.json({
       success: true,
       upvotes: finalUpvotes,
-      hasUpvoted: !alreadyUpvoted,
+      hasUpvoted,
       thesisId: updatedThesis._id,
     });
   } catch (err) {
@@ -980,17 +894,29 @@ router.post('/', authenticateToken, async (req, res) => {
       bibtex,
       pdfStorageRef,
       pdfSizeBytes,
-    } = req.body;
+    } = req.body || {};
 
-    if (!title || !abstract || !university || !department || !author) {
+    const requiredStrings = [title, abstract, university, department, author];
+    if (requiredStrings.some(v => typeof v !== 'string' || !v.trim())) {
       return res.status(400).json({
         message: 'Title, abstract, university, department, and author are required.',
+      });
+    }
+
+    const optionalStrings = [advisor, publisher, category, degreeType, datasetSize, datasetFormat, bibtex, pdfStorageRef];
+    if (optionalStrings.some(v => v != null && typeof v !== 'string')) {
+      return res.status(400).json({
+        message: 'Submitted metadata fields must be plain text values.',
       });
     }
 
     const cleanPdfUrl = (pdfUrl && typeof pdfUrl === 'string') ? pdfUrl.trim() : '';
     const cleanDatasetUrl = (datasetUrl && typeof datasetUrl === 'string') ? datasetUrl.trim() : '';
     const cleanCodeUrl = (codeUrl && typeof codeUrl === 'string') ? codeUrl.trim() : '';
+
+    if ([pdfUrl, datasetUrl, codeUrl].some(v => v != null && typeof v !== 'string')) {
+      return res.status(400).json({ message: 'Repository and document links must be text URLs.' });
+    }
 
     if (cleanDatasetUrl && !isValidDatasetRepositoryUrl(cleanDatasetUrl)) {
       return res.status(400).json({
@@ -1039,11 +965,11 @@ router.post('/', authenticateToken, async (req, res) => {
       isDirectPdf: Boolean(cleanPdfUrl && (isUploadedPdf || cleanPdfUrl.includes('/pdf') || cleanPdfUrl.endsWith('.pdf'))),
       pdfStorageRef: isUploadedPdf ? pdfStorageRef : '',
       pdfSizeBytes: isUploadedPdf && Number.isFinite(Number(pdfSizeBytes)) ? Number(pdfSizeBytes) : null,
-      datasetUrl: datasetUrl ? datasetUrl.trim() : '',
+      datasetUrl: cleanDatasetUrl,
       datasetSize: datasetSize ? datasetSize.trim() : '',
       datasetFormat: datasetFormat ? datasetFormat.trim() : '',
-      isOpenDataset: Boolean(cleanDatasetUrl && req.body.isOpenDataset === true),
-      codeUrl: codeUrl ? codeUrl.trim() : '',
+      isOpenDataset: Boolean(cleanDatasetUrl && req.body?.isOpenDataset === true),
+      codeUrl: cleanCodeUrl,
       bibtex: bibtex ? bibtex.trim() : '',
       submittedBy: req.user._id,
       status: req.user.role === 'admin' ? 'approved' : 'pending',
@@ -1069,6 +995,9 @@ router.post('/', authenticateToken, async (req, res) => {
 
 router.put('/:id/approve', authenticateToken, requirePermission(PERMISSIONS.PUBLICATIONS_MODERATE), async (req, res) => {
   try {
+    if (!mongoose.isObjectIdOrHexString(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid publication ID.' });
+    }
     const now = new Date();
     const thesis = await Thesis.findByIdAndUpdate(
       req.params.id,
@@ -1077,7 +1006,27 @@ router.put('/:id/approve', authenticateToken, requirePermission(PERMISSIONS.PUBL
     );
     if (!thesis) return res.status(404).json({ message: 'Thesis not found.' });
 
-    emitThesisUpdated(thesis);
+    emitThesisModerated(thesis);
+
+    await AuditEvent.create({
+      actor: req.user._id,
+      action: 'publication.approved',
+      targetType: 'Thesis',
+      targetId: String(thesis._id),
+      metadata: { title: thesis.title },
+      ipAddress: req.ip || '',
+    });
+
+    if (thesis.submittedBy) {
+      const notif = new Notification({
+        user: thesis.submittedBy,
+        type: 'thesis_approved',
+        title: 'Publication Approved',
+        message: `Your submitted publication "${thesis.title}" has been approved for the academic depository.`,
+      });
+      await notif.save();
+      emitToUser(String(thesis.submittedBy), 'notification:new', notif);
+    }
 
     return res.json({ message: 'Thesis approved for public discovery.', thesis });
   } catch (err) {
@@ -1088,10 +1037,17 @@ router.put('/:id/approve', authenticateToken, requirePermission(PERMISSIONS.PUBL
 
 router.put('/:id/reject', authenticateToken, requirePermission(PERMISSIONS.PUBLICATIONS_MODERATE), async (req, res) => {
   try {
-    const { rejectionReason } = req.body;
-    if (!rejectionReason || !rejectionReason.trim()) {
+    if (!mongoose.isObjectIdOrHexString(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid publication ID.' });
+    }
+    const { rejectionReason } = req.body || {};
+    if (typeof rejectionReason !== 'string' || !rejectionReason.trim()) {
       return res.status(400).json({ message: 'A mandatory rejection reason is required.' });
     }
+
+    const existing = await Thesis.findById(req.params.id).select('status isApproved').lean();
+    if (!existing) return res.status(404).json({ message: 'Thesis not found.' });
+    const wasPublic = isPublicPublication(existing);
 
     const now = new Date();
     const thesis = await Thesis.findByIdAndUpdate(
@@ -1107,7 +1063,27 @@ router.put('/:id/reject', authenticateToken, requirePermission(PERMISSIONS.PUBLI
     );
     if (!thesis) return res.status(404).json({ message: 'Thesis not found.' });
 
-    emitThesisUpdated(thesis);
+    emitThesisModerated(thesis, { wasPublic });
+
+    await AuditEvent.create({
+      actor: req.user._id,
+      action: 'publication.rejected',
+      targetType: 'Thesis',
+      targetId: String(thesis._id),
+      metadata: { title: thesis.title, reason: rejectionReason.trim() },
+      ipAddress: req.ip || '',
+    });
+
+    if (thesis.submittedBy) {
+      const notif = new Notification({
+        user: thesis.submittedBy,
+        type: 'thesis_rejected',
+        title: 'Publication Moderation Notice',
+        message: `Your submitted publication "${thesis.title}" was not approved: "${rejectionReason.trim()}".`,
+      });
+      await notif.save();
+      emitToUser(String(thesis.submittedBy), 'notification:new', notif);
+    }
 
     return res.json({ message: 'Thesis rejected.', thesis });
   } catch (err) {
@@ -1224,7 +1200,7 @@ router.delete('/:id', authenticateToken, requireAdmin, async (req, res) => {
       });
     }
 
-    emitThesisDeleted(thesis._id);
+    emitThesisDeleted(thesis);
 
     if (thesis.pdfStorageRef) {
       await thesisFileStorage.destroyThesisPdfIfUnused(thesis.pdfStorageRef, Thesis);

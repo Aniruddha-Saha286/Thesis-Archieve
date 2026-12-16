@@ -74,12 +74,7 @@ async function notifyStaffOfNewFeedback(feedback, followUp = false) {
       await adminNotif.save();
       realtime.emitToUser(String(adminUser._id), 'notification:new', adminNotif);
     }
-    realtime.emitToAdmins('notification:new', notifPayload);
-
-    const io = realtime.getIO();
-    if (io) {
-      io.to(`perm:${PERMISSIONS.REPORTS_MODERATE}`).except('role:admin').emit('notification:new', notifPayload);
-    }
+    realtime.emitAdminNotification(notifPayload, (adminUsers || []).map(user => String(user._id)));
   } catch (notifErr) {
     console.error('[Feedback] Staff notification error:', notifErr.message);
   }

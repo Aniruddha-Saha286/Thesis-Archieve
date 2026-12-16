@@ -267,13 +267,25 @@ export default function App({ systemMaintenance }) {
 
   const commitYearMin = (val) => {
     const trimmed = String(val || '').trim();
+    const maxYear = new Date().getFullYear() + 5;
     if (!trimmed) {
       if (yearMin !== '') {
         setYearMin('');
+        setSearchError(null);
         setSessionId(null);
         setCurrentPage(1);
       }
     } else if (/^\d{4}$/.test(trimmed)) {
+      const year = Number(trimmed);
+      if (year < 1800 || year > maxYear) {
+        setSearchError(`Enter a From year between 1800 and ${maxYear}.`);
+        return;
+      }
+      if (yearMax && year > Number(yearMax)) {
+        setSearchError('From year cannot be later than To year.');
+        return;
+      }
+      setSearchError(null);
       if (yearMin !== trimmed) {
         setYearMin(trimmed);
         setSessionId(null);
@@ -284,13 +296,25 @@ export default function App({ systemMaintenance }) {
 
   const commitYearMax = (val) => {
     const trimmed = String(val || '').trim();
+    const maxYear = new Date().getFullYear() + 5;
     if (!trimmed) {
       if (yearMax !== '') {
         setYearMax('');
+        setSearchError(null);
         setSessionId(null);
         setCurrentPage(1);
       }
     } else if (/^\d{4}$/.test(trimmed)) {
+      const year = Number(trimmed);
+      if (year < 1800 || year > maxYear) {
+        setSearchError(`Enter a To year between 1800 and ${maxYear}.`);
+        return;
+      }
+      if (yearMin && year < Number(yearMin)) {
+        setSearchError('To year cannot be earlier than From year.');
+        return;
+      }
+      setSearchError(null);
       if (yearMax !== trimmed) {
         setYearMax(trimmed);
         setSessionId(null);
@@ -520,6 +544,8 @@ export default function App({ systemMaintenance }) {
   };
 
   const handleEvaluateStudent = async (studentId, decision) => {
+    if (!hasPermission('students.view') || !hasPermission('students.verify') ||
+        !pendingStudents.some(student => student._id === studentId && student.role === 'student')) return;
     try {
       setEvaluating(true);
       await axios.post(`/api/admin/verify-student/${studentId}`, { decision });
@@ -820,6 +846,7 @@ export default function App({ systemMaintenance }) {
 
     socket.on('thesis:created', handleThesisCreated);
     socket.on('thesis:updated', handleThesisUpdated);
+    socket.on('thesis:catalog_changed', handleThesisUpdated);
     socket.on('thesis:pinned', handleThesisPinned);
     socket.on('thesis:deleted', handleThesisDeleted);
     socket.on('admin:new_student_application', handleAdminUpdate);
@@ -830,6 +857,7 @@ export default function App({ systemMaintenance }) {
     return () => {
       socket.off('thesis:created', handleThesisCreated);
       socket.off('thesis:updated', handleThesisUpdated);
+      socket.off('thesis:catalog_changed', handleThesisUpdated);
       socket.off('thesis:pinned', handleThesisPinned);
       socket.off('thesis:deleted', handleThesisDeleted);
       socket.off('admin:new_student_application', handleAdminUpdate);
@@ -1273,9 +1301,9 @@ export default function App({ systemMaintenance }) {
                         )}
 
                         <div className="flex items-center justify-between gap-2 pt-1">
-                          {ds.doi && (
+                          {ds.doi && safeResourceLink(`https://doi.org/${ds.doi}`) && (
                             <a
-                              href={`https://doi.org/${ds.doi}`}
+                              href={safeResourceLink(`https://doi.org/${ds.doi}`)}
                               target="_blank"
                               rel="noreferrer"
                               className="text-[11px] text-blue-900 dark:text-blue-400 hover:underline"
@@ -1283,15 +1311,17 @@ export default function App({ systemMaintenance }) {
                               DOI: {ds.doi}
                             </a>
                           )}
-                          <a
-                            href={ds.url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="bg-[#1C1B18] hover:bg-[#2E2C28] dark:bg-amber-400 dark:hover:bg-amber-300 text-white dark:text-neutral-950 px-3 py-1.5 rounded-sm text-xs transition flex items-center gap-1.5 ml-auto cursor-pointer shadow-2xs font-semibold"
-                          >
-                            <span>Access Dataset</span>
-                            <ExternalLink className="w-3.5 h-3.5 text-emerald-300 dark:text-neutral-950" />
-                          </a>
+                          {safeResourceLink(ds.url) && (
+                            <a
+                              href={safeResourceLink(ds.url)}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="bg-[#1C1B18] hover:bg-[#2E2C28] dark:bg-amber-400 dark:hover:bg-amber-300 text-white dark:text-neutral-950 px-3 py-1.5 rounded-sm text-xs transition flex items-center gap-1.5 ml-auto cursor-pointer shadow-2xs font-semibold"
+                            >
+                              <span>Access Dataset</span>
+                              <ExternalLink className="w-3.5 h-3.5 text-emerald-300 dark:text-neutral-950" />
+                            </a>
+                          )}
                         </div>
                       </div>
                     </div>

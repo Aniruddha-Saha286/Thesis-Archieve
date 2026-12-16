@@ -1,16 +1,19 @@
 const express = require('express');
 const router = express.Router();
+const { authenticateToken, requireApproved } = require('../middleware/auth');
 const { searchAuthors, getAuthorProfile, getAuthorWorks } = require('../services/authorService');
+const { readLookup, readOpenAlexId, readPositiveInteger } = require('../utils/discoveryInput');
+
+router.use(authenticateToken, requireApproved);
 
 router.get('/search', async (req, res) => {
   try {
-    const { q, query, limit } = req.query;
-    const searchTerm = (q || query || '').trim();
-    const limitNum = Math.min(25, Math.max(1, parseInt(limit) || 10));
+    const input = readLookup(req.query);
+    if (!input) return res.status(400).json({ message: 'Enter one author search term and a result limit of 1 to 25.' });
 
     const results = await searchAuthors({
-      query: searchTerm,
-      limit: limitNum,
+      query: input.searchTerm,
+      limit: input.limit,
     });
 
     return res.json(results);
@@ -22,7 +25,7 @@ router.get('/search', async (req, res) => {
 
 router.get('/:id', async (req, res) => {
   try {
-    const authorId = req.params.id;
+    const authorId = readOpenAlexId(req.params.id, 'A');
     if (!authorId) {
       return res.status(400).json({ message: 'Author ID is required' });
     }
@@ -41,11 +44,16 @@ router.get('/:id', async (req, res) => {
 
 router.get('/:id/works', async (req, res) => {
   try {
-    const authorId = req.params.id;
+    const authorId = readOpenAlexId(req.params.id, 'A');
     if (!authorId) {
       return res.status(400).json({ message: 'Author ID is required' });
     }
-    const { page, limit, sort } = req.query;
+    const page = readPositiveInteger(req.query.page, 1, 1000);
+    const limit = readPositiveInteger(req.query.limit, 20, 50);
+    const sort = req.query.sort ?? 'citations';
+    if (!page || !limit || !['citations', 'newest', 'relevance'].includes(sort)) {
+      return res.status(400).json({ message: 'Enter a valid page, result limit, and author works sort order.' });
+    }
     const worksResult = await getAuthorWorks(authorId, { page, limit, sort });
     return res.json(worksResult);
   } catch (err) {

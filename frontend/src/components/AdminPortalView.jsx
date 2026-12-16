@@ -43,6 +43,7 @@ import ManualGrantModal from './ManualGrantModal';
 import EditorManagementModal from './EditorManagementModal';
 import AdminPresencePanel from './AdminPresencePanel';
 import VerifiedStudentForm from './VerifiedStudentForm';
+import { parseMaintenance } from '../utils/maintenanceStatus';
 
 const ROSTER_PAGE_SIZE = 25;
 const APPLICATION_POLL_MS = 15000;
@@ -110,6 +111,8 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
   const [thesesTotal, setThesesTotal] = useState(0);
   const [pendingThesesCount, setPendingThesesCount] = useState(0);
   const [thesesPage, setThesesPage] = useState(1);
+  const publicationRequest = useRef(0);
+  const publicationQuery = useRef({ page: 1, status: 'all', q: '' });
   const [loadingTheses, setLoadingTheses] = useState(false);
   const [searchTheses, setSearchTheses] = useState('');
   const [publicationStatusFilter, setPublicationStatusFilter] = useState('all');
@@ -143,6 +146,7 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
   const handleFeedbackCounts = useCallback((counts) => setNewFeedbackCount((counts && counts.new) || 0), []);
 
   const [maintenanceState, setMaintenanceState] = useState({ enabled: false, message: '' });
+  const [maintenanceAvailable, setMaintenanceAvailable] = useState(false);
   const [loadingMaintenance, setLoadingMaintenance] = useState(false);
   const [savingMaintenance, setSavingMaintenance] = useState(false);
 
@@ -200,18 +204,17 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
     };
   }, [canViewStudents, fetchApplications, socket]);
 
-  const fetchPublications = async (page = 1, statusOverride = null) => {
+  const fetchPublications = async (page = 1, status = publicationStatusFilter, q = searchTheses) => {
+    const request = ++publicationRequest.current;
+    publicationQuery.current = { page, status, q };
     try {
       setLoadingTheses(true);
-      const effectiveStatus = statusOverride !== null ? statusOverride : publicationStatusFilter;
       const res = await axios.get('/api/admin/publications', {
-        params: {
-          status: effectiveStatus,
-          q: searchTheses,
-          page,
-          limit: 20,
-        },
+        params: { status, q, page, limit: 20 },
       });
+      if (request !== publicationRequest.current) return;
+      const lastPage = Math.max(1, Math.ceil((res.data.total || 0) / 20));
+      if (page > lastPage) return fetchPublications(lastPage, status, q);
       setTheses(res.data.publications || []);
       setThesesTotal(res.data.total || 0);
       setPendingThesesCount(res.data.pendingCount || 0);
@@ -219,8 +222,12 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
     } catch (err) {
       console.error('Error fetching publications:', err);
     } finally {
-      setLoadingTheses(false);
+      if (request === publicationRequest.current) setLoadingTheses(false);
     }
+  };
+  const refreshPublications = (page = publicationQuery.current.page) => {
+    const { status, q } = publicationQuery.current;
+    return fetchPublications(page, status, q);
   };
 
   const fetchPayments = async () => {
@@ -301,10 +308,12 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
     try {
       setLoadingMaintenance(true);
       const res = await axios.get('/api/admin/system/maintenance');
-      if (res.data?.maintenance) {
-        setMaintenanceState(res.data.maintenance);
-      }
+      const status = parseMaintenance(res.data);
+      if (!status) throw new Error('Invalid maintenance response.');
+      setMaintenanceState(status);
+      setMaintenanceAvailable(true);
     } catch (err) {
+      setMaintenanceAvailable(false);
       console.error('Error fetching maintenance settings:', err);
     } finally {
       setLoadingMaintenance(false);
@@ -342,7 +351,7 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
     } else if (activeTab === 'roster') {
       if (canViewStudents) fetchStudents();
     } else if (activeTab === 'publications') {
-      if (canModeratePublications || isAdmin) fetchPublications();
+      if (canModeratePublications || isAdmin) refreshPublications();
     } else if (activeTab === 'payments') {
       if (canViewPayments) fetchPayments();
     } else if (activeTab === 'reports') {
@@ -382,11 +391,15 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
     };
 
     const handleThesisEvent = () => {
-      if (canModeratePublications || isAdmin) fetchPublications();
+      if (canModeratePublications || isAdmin) refreshPublications();
     };
 
     const handleMaintenanceEvent = (status) => {
-      if (status) setMaintenanceState(status);
+      const next = parseMaintenance(status);
+      if (next) {
+        setMaintenanceState(current => ({ ...current, ...next }));
+        setMaintenanceAvailable(true);
+      }
     };
 
     socket.on('admin:student_updated', handleStudentEvent);
@@ -396,7 +409,8 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
     socket.on('membership:updated', handleStudentEvent);
     socket.on('admin:payment_updated', handlePaymentEvent);
     socket.on('admin:report_updated', handleReportEvent);
-    socket.on('thesis:updated', handleThesisEvent);
+    socket.on('admin:thesis_updated', handleThesisEvent);
+    socket.on('admin:thesis_deleted', handleThesisEvent);
     socket.on('admin:thesis_submitted', handleThesisEvent);
     socket.on('system:maintenance_changed', handleMaintenanceEvent);
 
@@ -408,14 +422,18 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
       socket.off('membership:updated', handleStudentEvent);
       socket.off('admin:payment_updated', handlePaymentEvent);
       socket.off('admin:report_updated', handleReportEvent);
-      socket.off('thesis:updated', handleThesisEvent);
+      socket.off('admin:thesis_updated', handleThesisEvent);
+      socket.off('admin:thesis_deleted', handleThesisEvent);
       socket.off('admin:thesis_submitted', handleThesisEvent);
       socket.off('system:maintenance_changed', handleMaintenanceEvent);
     };
   }, [socket, activeTab, fetchApplications, canViewStudents, canViewPayments, canModerateReports, canModeratePublications, isAdmin]);
 
 
+  const isStudentTarget = id => (pendingStudents.find(student => student._id === id) || students.find(student => student._id === id))?.role === 'student';
+
   const handleVerifyStudent = async (studentId, decision) => {
+    if (!canVerifyStudents || !isStudentTarget(studentId)) return;
     try {
       setActionLoading(studentId);
       await axios.post(`/api/admin/verify-student/${studentId}`, { decision });
@@ -429,6 +447,7 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
   };
 
   const handleBanStudent = (studentId, studentName) => {
+    if (!canSuspendStudents || !isStudentTarget(studentId)) return;
     setPromptInput('Violation of depository terms / academic honor policy');
     setPromptModal({
       title: 'Suspend Student Account',
@@ -452,6 +471,7 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
   };
 
   const handleUnbanStudent = async (studentId) => {
+    if (!canSuspendStudents || !isStudentTarget(studentId)) return;
     try {
       setActionLoading(studentId);
       await axios.post(`/api/admin/student/${studentId}/unban`);
@@ -465,6 +485,7 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
   };
 
   const handleDeleteStudent = (studentId, studentName) => {
+    if (!isAdmin || !isStudentTarget(studentId)) return;
     setConfirmModal({
       title: 'Delete Student Account',
       message: `Permanently remove student account for ${studentName}? This action cannot be undone.`,
@@ -473,9 +494,9 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
       onConfirm: async () => {
         try {
           setActionLoading(studentId);
-          await axios.delete(`/api/admin/student/${studentId}`);
+          const { data } = await axios.delete(`/api/admin/student/${studentId}`);
           await fetchStudents();
-          showNotice(`Student account for ${studentName} has been deleted.`, 'info');
+          showNotice(data.message, 'info');
         } catch (err) {
           showNotice(err.response?.data?.message || 'Failed to delete student.', 'error');
         } finally {
@@ -486,6 +507,7 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
   };
 
   const handleRevokeMembership = (studentId, studentName) => {
+    if (!isAdmin || !isStudentTarget(studentId)) return;
     setPromptInput('Trial completed / administrative revocation');
     setPromptModal({
       title: 'Revoke Membership Access',
@@ -544,7 +566,7 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
   const handleApprovePublication = async (thesisId) => {
     try {
       await axios.put(`/api/admin/publications/${thesisId}/approve`);
-      await fetchPublications(thesesPage);
+      await refreshPublications();
       showNotice('Publication approved and cataloged.', 'info');
     } catch (err) {
       showNotice(err.response?.data?.message || 'Failed to approve publication.', 'error');
@@ -564,7 +586,7 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
       });
       setRejectingThesis(null);
       setThesisRejectionReason('');
-      await fetchPublications(thesesPage);
+      await refreshPublications();
       showNotice('Publication proposal rejected.', 'info');
     } catch (err) {
       showNotice(err.response?.data?.message || 'Failed to reject publication.', 'error');
@@ -580,7 +602,7 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
       onConfirm: async () => {
         try {
           await axios.delete(`/api/admin/publications/${thesisId}`);
-          await fetchPublications(thesesPage);
+          await refreshPublications();
           showNotice('Publication removed from repository.', 'info');
         } catch (err) {
           showNotice(err.response?.data?.message || 'Failed to delete publication.', 'error');
@@ -682,7 +704,9 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
             enabled: newEnabled,
             message: maintenanceState.message,
           });
-          setMaintenanceState(res.data?.maintenance || { enabled: newEnabled, message: maintenanceState.message });
+          const status = parseMaintenance(res.data);
+          if (!status) throw new Error('Invalid maintenance response.');
+          setMaintenanceState(status);
           showNotice(res.data?.message || 'Maintenance settings updated.', 'info');
         } catch (err) {
           showNotice(err.response?.data?.message || 'Failed to update maintenance settings.', 'error');
@@ -700,7 +724,9 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
         enabled: maintenanceState.enabled,
         message: maintenanceState.message,
       });
-      setMaintenanceState(res.data?.maintenance || maintenanceState);
+      const status = parseMaintenance(res.data);
+      if (!status) throw new Error('Invalid maintenance response.');
+      setMaintenanceState(status);
       showNotice('Maintenance notice message saved successfully.', 'info');
     } catch (err) {
       showNotice(err.response?.data?.message || 'Failed to update maintenance notice.', 'error');
@@ -714,6 +740,7 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
       rosterFilter === 'all' ||
       (rosterFilter === 'approved' && s.status === 'approved') ||
       (rosterFilter === 'pending' && s.status === 'pending') ||
+      (rosterFilter === 'rejected' && s.status === 'rejected') ||
       (rosterFilter === 'banned' && s.status === 'banned');
 
     const searchLower = searchStudent.toLowerCase();
@@ -1023,7 +1050,7 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
 
                     {/* Verification Document Action */}
                     <div className="pt-1 flex items-center justify-between">
-                      {(student.hasVerificationDocument || student.idCardProof) ? (
+                      {!canViewDocuments ? null : (student.hasVerificationDocument || student.idCardProof) ? (
                         <button
                           type="button"
                           onClick={() => setInspectingDocStudent(student)}
@@ -1121,12 +1148,13 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
 
           // One clear action per row; everything else is in the row's menu
           const mainAction = (s) => {
+            if (s.role !== 'student') return null;
             const busy = actionLoading === s._id;
-            if (s.status === 'pending' && s.isProfileComplete === false) {
+            if (['pending', 'rejected'].includes(s.status) && s.isProfileComplete === false) {
               return <span className="text-[11px] text-neutral-500 italic" title="This person signed in but has not filled in the registration form">Registration not finished</span>;
             }
-            if (s.status === 'pending' && canVerifyStudents) {
-              return <button type="button" onClick={() => handleVerifyStudent(s._id, 'approve')} disabled={busy} className="bg-emerald-700 hover:bg-emerald-800 text-white px-2.5 py-1.5 rounded-xs font-bold text-xs cursor-pointer disabled:opacity-50">Approve</button>;
+            if (['pending', 'rejected'].includes(s.status) && canVerifyStudents) {
+              return <button type="button" onClick={() => handleVerifyStudent(s._id, 'approve')} disabled={busy} className="bg-emerald-700 hover:bg-emerald-800 text-white px-2.5 py-1.5 rounded-xs font-bold text-xs cursor-pointer disabled:opacity-50">{s.status === 'rejected' ? 'Re-approve' : 'Approve'}</button>;
             }
             if (s.status === 'approved' && canSuspendStudents) {
               return <button type="button" onClick={() => handleBanStudent(s._id, s.name)} disabled={busy} className="bg-white hover:bg-red-50 text-neutral-700 hover:text-red-700 border border-neutral-300 px-2.5 py-1.5 rounded-xs text-xs cursor-pointer disabled:opacity-50">Suspend</button>;
@@ -1138,14 +1166,16 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
           };
 
           const menuItems = (s) => {
+            if (s.role === 'editor') {
+              return isAdmin ? [{ label: 'Remove editor role', run: () => handleRevokeEditorRole(s._id, s.name) }] : [];
+            }
+            if (s.role !== 'student') return [];
             const items = [];
-            if (s.hasVerificationDocument || s.idCardProof) items.push({ label: 'View ID card', run: () => setInspectingDocStudent(s) });
+            if (canViewDocuments && (s.hasVerificationDocument || s.idCardProof)) items.push({ label: 'View ID card', run: () => setInspectingDocStudent(s) });
             if (isAdmin) {
               items.push({ label: 'Give membership…', run: () => setManualGrantTarget(s) });
               if (s.membership?.plan && s.membership.plan !== 'free') items.push({ label: 'Remove membership', run: () => handleRevokeMembership(s._id, s.name), danger: true });
-              if (s.role === 'editor') items.push({ label: 'Remove editor role', run: () => handleRevokeEditorRole(s._id, s.name) });
-              // Only an approved student can be made an editor
-              else if (s.status === 'approved') items.push({ label: 'Make editor…', run: () => handleAppointEditorFromStudent(s) });
+              if (s.status === 'approved') items.push({ label: 'Make editor…', run: () => handleAppointEditorFromStudent(s) });
               items.push({ label: 'Delete account', run: () => handleDeleteStudent(s._id, s.name), danger: true });
             }
             return items;
@@ -1214,8 +1244,8 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
                     <Search className="w-3.5 h-3.5 text-[#8C887E] absolute left-2.5 top-2.5" />
                   </div>
 
-                  <div className="flex gap-1 text-xs border border-[#D5D1C7] p-0.5 rounded-xs bg-[#FAF9F5]">
-                    {[['all', 'All'], ['approved', 'Approved'], ['pending', 'Pending'], ['banned', 'Suspended']].map(([key, label]) => (
+                  <div className="flex flex-wrap gap-1 text-xs border border-[#D5D1C7] p-0.5 rounded-xs bg-[#FAF9F5]">
+                    {[['all', 'All'], ['approved', 'Approved'], ['pending', 'Pending'], ['rejected', 'Rejected'], ['banned', 'Suspended']].map(([key, label]) => (
                       <button
                         key={key}
                         type="button"
@@ -1480,6 +1510,15 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
               </div>
             )}
 
+            {thesesTotal > 20 && (
+              <nav aria-label="Theses pagination" className="flex flex-wrap items-center justify-end gap-3 border-t pt-3 text-sm">
+                <button type="button" className="min-h-11 rounded border px-3 disabled:opacity-50"
+                  onClick={() => refreshPublications(thesesPage - 1)} disabled={loadingTheses || thesesPage <= 1}>Previous</button>
+                <span aria-live="polite">Page {thesesPage} of {Math.ceil(thesesTotal / 20)}</span>
+                <button type="button" className="min-h-11 rounded border px-3 disabled:opacity-50"
+                  onClick={() => refreshPublications(thesesPage + 1)} disabled={loadingTheses || thesesPage >= Math.ceil(thesesTotal / 20)}>Next</button>
+              </nav>
+            )}
           </div>
         )}
 
@@ -1881,22 +1920,24 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
 
             {/* Current Status Card */}
             <div className={`p-5 rounded-sm border ${
-              maintenanceState.enabled
+              !maintenanceAvailable
+                ? 'bg-amber-50/70 dark:bg-amber-950/30 border-amber-300 dark:border-amber-800'
+                : maintenanceState.enabled
                 ? 'bg-red-50/70 dark:bg-red-950/30 border-red-300 dark:border-red-800'
                 : 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-300 dark:border-emerald-800'
             }`}>
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="space-y-1">
                   <div className="flex items-center gap-2">
-                    <span className={`w-3 h-3 rounded-full ${maintenanceState.enabled ? 'bg-red-600 animate-pulse' : 'bg-emerald-600'}`} />
+                    <span className={`w-3 h-3 rounded-full ${!maintenanceAvailable ? 'bg-amber-500' : maintenanceState.enabled ? 'bg-red-600 animate-pulse' : 'bg-emerald-600'}`} />
                     <span className="font-serif-title font-bold text-base text-[#1C1B18] dark:text-[#F0EDE6]">
-                      {maintenanceState.enabled ? 'MAINTENANCE MODE IS CURRENTLY ACTIVE' : 'SYSTEM IS FULLY OPERATIONAL'}
+                      {!maintenanceAvailable ? 'MAINTENANCE STATUS UNAVAILABLE' : maintenanceState.enabled ? 'MAINTENANCE MODE IS CURRENTLY ACTIVE' : 'MAINTENANCE MODE IS OFF'}
                     </span>
                   </div>
                   <p className="text-xs font-mono-meta text-[#524F47] dark:text-[#A8A49C]">
-                    {maintenanceState.enabled
+                    {!maintenanceAvailable ? 'Refresh to load the current setting.' : maintenanceState.enabled
                       ? 'Public and student search queries are currently returning HTTP 503 (Maintenance). Quota counters are paused. Only administrators retain system access.'
-                      : 'All student accounts and public visitors have normal access to federated search, datasets, and catalog services.'}
+                      : 'Approved accounts can access the search catalog and research tools.'}
                   </p>
                   {maintenanceState.updatedAt && (
                     <div className="text-[11px] font-mono-meta text-[#737067] dark:text-[#9A968D] pt-1">
@@ -1909,7 +1950,7 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
                   <button
                     type="button"
                     onClick={() => handleToggleMaintenance(!maintenanceState.enabled)}
-                    disabled={savingMaintenance}
+                    disabled={savingMaintenance || loadingMaintenance || !maintenanceAvailable}
                     className={`px-5 py-2.5 rounded-sm text-xs font-mono-meta font-bold cursor-pointer transition shadow-2xs ${
                       maintenanceState.enabled
                         ? 'bg-emerald-700 hover:bg-emerald-800 text-white'
@@ -1945,7 +1986,7 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
                 <button
                   type="button"
                   onClick={handleSaveMaintenanceMessage}
-                  disabled={savingMaintenance}
+                  disabled={savingMaintenance || loadingMaintenance || !maintenanceAvailable}
                   className="px-4 py-2 bg-[#1C1B18] hover:bg-black dark:bg-amber-400 dark:hover:bg-amber-300 text-white dark:text-neutral-950 text-xs font-mono-meta font-bold rounded-xs cursor-pointer shadow-2xs disabled:opacity-50"
                 >
                   {savingMaintenance ? 'Saving...' : 'Save Public Notice'}
@@ -1976,7 +2017,7 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
       {/* ========================================== */}
 
       {/* Document Viewer Modal */}
-      {inspectingDocStudent && (
+      {canViewDocuments && inspectingDocStudent?.role === 'student' && (
         <DocumentViewerModal
           isOpen={!!inspectingDocStudent}
           onClose={() => setInspectingDocStudent(null)}
@@ -1986,7 +2027,7 @@ export default function AdminPortalView({ onSwitchToStudentPreview }) {
       )}
 
       {/* Manual Grant Modal */}
-      {manualGrantTarget && (
+      {isAdmin && manualGrantTarget?.role === 'student' && (
         <ManualGrantModal
           isOpen={!!manualGrantTarget}
           onClose={() => setManualGrantTarget(null)}

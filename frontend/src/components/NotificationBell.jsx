@@ -75,7 +75,12 @@ export default function NotificationBell({ onOpenFeedback, onOpenMembership, onO
   const actionFor = (n) => {
     if (n.type === 'feedback_reply' && onOpenFeedback) return { label: 'Read the reply', run: () => onOpenFeedback(n.data?.feedbackId) };
     if (/^(payment_|membership_)/.test(n.type || '') && onOpenMembership) return { label: 'Open membership', run: onOpenMembership };
-    if (n.type === 'topic_alert' && onOpenAlerts) return { label: 'Open alerts', run: onOpenAlerts };
+    if (n.type === 'topic_alert') {
+      if (typeof n.link === 'string' && n.link.startsWith('/') && !n.link.startsWith('//')) {
+        return { label: 'View matching papers', run: () => window.location.assign(n.link) };
+      }
+      if (onOpenAlerts) return { label: 'Open alerts', run: onOpenAlerts };
+    }
     return null;
   };
 

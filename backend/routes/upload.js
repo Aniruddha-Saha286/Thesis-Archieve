@@ -3,13 +3,13 @@ const studentDocs = require('../services/studentDocumentStorage');
 const router = express.Router();
 const multer = require('multer');
 const cloudinary = require('cloudinary').v2;
-const { authenticateToken } = require('../middleware/auth');
+const { authenticateToken, requireApproved } = require('../middleware/auth');
 const User = require('../models/User');
 const Notification = require('../models/Notification');
 const AuditEvent = require('../models/AuditEvent');
 const { uploadLimiter, thesisPdfUploadLimiter } = require('../middleware/rateLimit');
 const Thesis = require('../models/Thesis');
-const { emitStudentProfileUpdated, emitToAdmins, emitToUser } = require('../socket');
+const { emitStudentProfileUpdated, emitAdminNotification, emitToUser } = require('../socket');
 const emailService = require('../services/emailService');
 const thesisFileStorage = require('../services/thesisFileStorage');
 
@@ -61,7 +61,15 @@ const upload = multer({
   },
 });
 
-router.post('/id-card', authenticateToken, uploadLimiter, upload.single('idCard'), async (req, res) => {
+router.post('/id-card', authenticateToken, (req, res, next) => {
+  if (process.env.ENABLE_LEGACY_ID_CARD_UPLOAD !== 'true') {
+    return res.status(410).json({ message: 'Student ID uploads are closed. Contact the archive team for verification help.' });
+  }
+  if (req.user.role !== 'student' || req.user.status !== 'pending') {
+    return res.status(403).json({ message: 'Only pending student applicants may upload an ID document.' });
+  }
+  next();
+}, uploadLimiter, upload.single('idCard'), async (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({ message: 'No student credential document was uploaded.' });
@@ -142,7 +150,7 @@ router.post('/id-card', authenticateToken, uploadLimiter, upload.single('idCard'
         await adminNotif.save();
         emitToUser(String(adminUser._id), 'notification:new', adminNotif);
       }
-      emitToAdmins('notification:new', notifPayload);
+      emitAdminNotification(notifPayload, adminUser ? [String(adminUser._id)] : []);
     } catch (notifErr) {
       console.error('[Upload] In-app notification error:', notifErr.message);
     }
@@ -239,12 +247,8 @@ function receiveThesisPdf(req, res, next) {
   });
 }
 
-router.post('/thesis-pdf', authenticateToken, thesisPdfUploadLimiter, receiveThesisPdf, async (req, res) => {
+router.post('/thesis-pdf', authenticateToken, requireApproved, thesisPdfUploadLimiter, receiveThesisPdf, async (req, res) => {
   try {
-    const isStaff = req.user.role === 'admin' || req.user.role === 'editor';
-    if (!isStaff && req.user.status !== 'approved') {
-      return res.status(403).json({ message: 'Your account must be approved before you can deposit a thesis.' });
-    }
     if (!req.file) {
       return res.status(400).json({ message: 'No PDF was attached.' });
     }

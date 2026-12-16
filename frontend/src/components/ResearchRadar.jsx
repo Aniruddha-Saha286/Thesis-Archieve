@@ -17,7 +17,8 @@ export default function ResearchRadar({ active = true, filters, onFiltersChange,
   const setRange = setField('range'), setMode = setField('mode'), setVenue = setField('venue'), setProvider = setField('provider'), setYear = setField('year'), setQuery = setField('query');
   const [debounced, setDebounced] = useState(query.trim());
   const [data, setData] = useState({ records: [], sync: [] }), [cursor, setCursor] = useState(''), [loading, setLoading] = useState(true), [error, setError] = useState(''), [notice, setNotice] = useState(''), [refresh, setRefresh] = useState(0), [following, setFollowing] = useState(false);
-  const request = useRef(0), resetKey = useRef('');
+  const request = useRef(0), resetKey = useRef(''), hasRecordsRef = useRef(false);
+  hasRecordsRef.current = data.records.length > 0;
   const searchKey = JSON.stringify([range, mode, venue, provider, year, query.trim(), refresh]);
   const requestKey = JSON.stringify([range, mode, venue, provider, year, debounced, refresh]);
   const stale = data.requestKey !== searchKey;
@@ -30,7 +31,7 @@ export default function ResearchRadar({ active = true, filters, onFiltersChange,
     const id = ++request.current; const controller = new AbortController(); setLoading(true); setError('');
     axios.get('/api/research/radar', { params: { range, mode, venue, provider, year, q: debounced, ...(cursor ? { cursor } : {}) }, signal: controller.signal })
       .then(res => { if (id !== request.current) return; setData(old => ({ ...res.data, requestKey, records: cursor ? [...new Map([...old.records, ...res.data.records].map(r => [r.id, r])).values()] : res.data.records })); })
-      .catch(err => { if (id === request.current && !axios.isCancel(err)) setError(([401, 403].includes(err.response?.status) ? 'Sign in with an approved account to view research updates.' : err.response?.data?.message || 'The feed could not be refreshed. Please check your connection.') + (data.records.length ? ' Previous results remain visible.' : '')); })
+      .catch(err => { if (id === request.current && !axios.isCancel(err)) setError(([401, 403].includes(err.response?.status) ? 'Sign in with an approved account to view research updates.' : err.response?.data?.message || 'The feed could not be refreshed. Please check your connection.') + (hasRecordsRef.current ? ' Previous results remain visible.' : '')); })
       .finally(() => { if (id === request.current) setLoading(false); });
     return () => { ++request.current; controller.abort(); };
   }, [active, requestKey, cursor]);
@@ -88,6 +89,7 @@ export default function ResearchRadar({ active = true, filters, onFiltersChange,
       {(venue || provider || query || year) && <div className="flex flex-wrap gap-2" aria-label="Active filters">{[[venue && VENUES.find(v => v.id === venue)?.label, () => setVenue('')], [provider, () => setProvider('')], [query, () => setQuery('')], [year, () => setYear('')]].filter(([label]) => label).map(([label, clear]) => <button type="button" key={label} onClick={clear} aria-label={`Remove ${label} filter`} className="inline-flex gap-1 items-center text-xs rounded-full px-3 py-1 bg-white dark:bg-[#24211D]">{label}<X size={12} /></button>)}</div>}
     </section>
     {range === 'year' && mode === 'publication' && venue === 'iccv' && !year && new Date().getFullYear() % 2 === 0 && <p className="text-sm mb-4">ICCV has odd-year editions. The current publication year has no ICCV edition. <button type="button" className="underline" onClick={() => changeEdition(String(new Date().getFullYear() - 1))}>Browse the latest ICCV edition</button></p>}
+    {range === 'year' && mode === 'publication' && venue === 'eccv' && !year && new Date().getFullYear() % 2 === 1 && <p className="text-sm mb-4">ECCV has even-year editions. The current publication year has no ECCV edition. <button type="button" className="underline" onClick={() => changeEdition(String(new Date().getFullYear() - 1))}>Browse the latest ECCV edition</button></p>}
     {(range !== 'all' || mode !== 'publication') && <div className="flex flex-wrap gap-2 mb-4 text-xs"><button type="button" className="underline" onClick={() => { changeRange('all'); setMode('publication'); }}>Clear {mode === 'activity' ? 'indexing activity' : 'publication'} period: {range === 'all' ? 'all dates' : range === 'year' ? 'this year' : range + ' days'}</button></div>}
     {data.basis && <p className="text-xs text-[#737067] dark:text-[#B3AFA6] mb-4">{data.basis}</p>}
     {notice && <p role="status" className="text-sm mb-4">{notice}</p>}

@@ -4,10 +4,16 @@ import axios from 'axios';
 import { Users, Shield, Ban, CheckCircle, Search, ExternalLink, Trash2, X, AlertTriangle, Eye } from 'lucide-react';
 import DocumentViewerModal from './DocumentViewerModal';
 import { useSocket } from '../context/SocketContext';
+import { useAuth } from '../context/AuthContext';
 
 export default function StudentManagementModal({ isOpen, onClose, onRefreshStats }) {
-  useEscapeToClose(onClose, isOpen);
   const { showNotice, socket } = useSocket();
+  const { hasPermission, isAdmin } = useAuth();
+  const canView = hasPermission('students.view');
+  const canVerify = hasPermission('students.verify');
+  const canSuspend = hasPermission('students.suspend');
+  const canViewDocuments = hasPermission('documents.view');
+  useEscapeToClose(onClose, isOpen && canView);
   const [students, setStudents] = useState([]);
   const [filterTab, setFilterTab] = useState('all');
   const [search, setSearch] = useState('');
@@ -33,20 +39,22 @@ export default function StudentManagementModal({ isOpen, onClose, onRefreshStats
   };
 
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && canView) {
       fetchStudents();
     }
-  }, [isOpen]);
+  }, [isOpen, canView]);
 
   useEffect(() => {
-    if (!isOpen || !socket) return;
+    if (!isOpen || !canView || !socket) return;
     const refresh = () => fetchStudents();
     socket.on('admin:student_updated', refresh);
     socket.on('admin:new_student_application', refresh);
     return () => { socket.off('admin:student_updated', refresh); socket.off('admin:new_student_application', refresh); };
-  }, [isOpen, socket]);
+  }, [isOpen, canView, socket]);
 
+  const isStudentTarget = id => students.some(student => student._id === id && student.role === 'student');
   const handleVerify = async (id, decision) => {
+    if (!canVerify || !isStudentTarget(id)) return;
     try {
       setActionLoading(id);
       await axios.post(`/api/admin/verify-student/${id}`, { decision });
@@ -61,6 +69,7 @@ export default function StudentManagementModal({ isOpen, onClose, onRefreshStats
   };
 
   const handleBan = (id, studentName) => {
+    if (!canSuspend || !isStudentTarget(id)) return;
     setPromptInput('Violation of academic terms / suspicious activity');
     setPromptModal({
       title: 'Suspend Student Account',
@@ -85,6 +94,7 @@ export default function StudentManagementModal({ isOpen, onClose, onRefreshStats
   };
 
   const handleUnban = async (id) => {
+    if (!canSuspend || !isStudentTarget(id)) return;
     try {
       setActionLoading(id);
       await axios.post(`/api/admin/student/${id}/unban`);
@@ -99,6 +109,7 @@ export default function StudentManagementModal({ isOpen, onClose, onRefreshStats
   };
 
   const handleDelete = (id, studentName) => {
+    if (!isAdmin || !isStudentTarget(id)) return;
     setConfirmModal({
       title: 'Delete Student Account',
       message: `Are you sure you want to permanently delete the account of ${studentName}? This cannot be undone.`,
@@ -107,10 +118,10 @@ export default function StudentManagementModal({ isOpen, onClose, onRefreshStats
       onConfirm: async () => {
         try {
           setActionLoading(id);
-          await axios.delete(`/api/admin/student/${id}`);
+          const { data } = await axios.delete(`/api/admin/student/${id}`);
           await fetchStudents();
           if (onRefreshStats) onRefreshStats();
-          showNotice(`Student ${studentName} was permanently deleted.`, 'info');
+          showNotice(data.message, 'info');
         } catch (err) {
           showNotice(err.response?.data?.message || 'Failed to delete student account.', 'error');
         } finally {
@@ -120,13 +131,14 @@ export default function StudentManagementModal({ isOpen, onClose, onRefreshStats
     });
   };
 
-  if (!isOpen) return null;
+  if (!isOpen || !canView) return null;
 
   const filteredStudents = students.filter((s) => {
     const matchesTab =
       filterTab === 'all' ||
       (filterTab === 'approved' && s.status === 'approved') ||
       (filterTab === 'pending' && s.status === 'pending') ||
+      (filterTab === 'rejected' && s.status === 'rejected') ||
       (filterTab === 'banned' && s.status === 'banned');
 
     const searchLower = search.trim().toLowerCase();
@@ -143,6 +155,7 @@ export default function StudentManagementModal({ isOpen, onClose, onRefreshStats
 
   const countApproved = students.filter((s) => s.status === 'approved').length;
   const countPending = students.filter((s) => s.status === 'pending').length;
+  const countRejected = students.filter((s) => s.status === 'rejected').length;
   const countBanned = students.filter((s) => s.status === 'banned').length;
 
   return (
@@ -159,7 +172,7 @@ export default function StudentManagementModal({ isOpen, onClose, onRefreshStats
                 Student & Researcher Access Administration
               </h2>
               <p className="text-xs font-mono-meta text-[#737067] dark:text-neutral-400">
-                Manage enrollments, grant unmetered access, or suspend student privileges
+                Manage enrollments, approve researcher access, or suspend student privileges
               </p>
             </div>
           </div>
@@ -200,6 +213,16 @@ export default function StudentManagementModal({ isOpen, onClose, onRefreshStats
               }`}
             >
               Pending ({countPending})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFilterTab('rejected')}
+              aria-pressed={filterTab === 'rejected'}
+              className={`px-3 py-1 rounded-sm transition cursor-pointer ${
+                filterTab === 'rejected' ? 'bg-neutral-700 text-white font-bold' : 'text-[#737067] dark:text-neutral-400 hover:text-[#1C1B18] dark:hover:text-white'
+              }`}
+            >
+              Rejected ({countRejected})
             </button>
             <button
               onClick={() => setFilterTab('banned')}
@@ -253,7 +276,7 @@ export default function StudentManagementModal({ isOpen, onClose, onRefreshStats
                     <td className="p-3">
                       <div className="font-bold text-[#1C1B18] dark:text-neutral-100">{s.name}</div>
                       <div className="text-[11px] font-mono-meta text-[#737067] dark:text-neutral-400">{s.email}</div>
-                      {(s.hasVerificationDocument || s.idCardProof) && (
+                      {s.role === 'student' && canViewDocuments && (s.hasVerificationDocument || s.idCardProof) && (
                         <button
                           type="button"
                           onClick={() => setInspectingStudent(s)}
@@ -316,28 +339,28 @@ export default function StudentManagementModal({ isOpen, onClose, onRefreshStats
                       <div className="flex items-center justify-end gap-1.5 font-mono-meta text-[11px]">
                         
                         {/* If Pending: Approve / Decline */}
-                        {s.status === 'pending' && (
+                        {s.role === 'student' && canVerify && s.isProfileComplete !== false && ['pending', 'rejected'].includes(s.status) && (
                           <>
                             <button
                               onClick={() => handleVerify(s._id, 'approve')}
                               disabled={actionLoading === s._id}
                               className="px-2 py-1 bg-[#2C6B3F] hover:bg-emerald-800 text-white rounded-sm font-bold transition cursor-pointer disabled:opacity-50"
-                              title="Verify student and grant unmetered access"
+                              title="Verify student and approve archive access"
                             >
-                              ✓ Verify
+                              {s.status === 'rejected' ? 'Re-approve' : 'Verify'}
                             </button>
-                            <button
+                            {s.status === 'pending' && <button
                               onClick={() => handleVerify(s._id, 'reject')}
                               disabled={actionLoading === s._id}
                               className="px-2 py-1 bg-white border border-[#D5D1C7] hover:bg-neutral-100 text-[#737067] rounded-sm transition cursor-pointer disabled:opacity-50"
                             >
                               Decline
-                            </button>
+                            </button>}
                           </>
                         )}
 
                         {/* If Approved: Ban Option */}
-                        {s.status === 'approved' && (
+                        {s.role === 'student' && canSuspend && s.status === 'approved' && (
                           <button
                             onClick={() => handleBan(s._id, s.name)}
                             disabled={actionLoading === s._id}
@@ -350,7 +373,7 @@ export default function StudentManagementModal({ isOpen, onClose, onRefreshStats
                         )}
 
                         {/* If Banned: Unban Option */}
-                        {s.status === 'banned' && (
+                        {s.role === 'student' && canSuspend && s.status === 'banned' && (
                           <button
                             onClick={() => handleUnban(s._id)}
                             disabled={actionLoading === s._id}
@@ -362,14 +385,14 @@ export default function StudentManagementModal({ isOpen, onClose, onRefreshStats
                         )}
 
                         {/* Purge / Delete Account */}
-                        <button
+                        {isAdmin && s.role === 'student' && <button
                           onClick={() => handleDelete(s._id, s.name)}
                           disabled={actionLoading === s._id}
                           className="p-1 text-[#737067] hover:text-red-700 transition cursor-pointer"
                           title="Purge student profile"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        </button>}
                       </div>
                     </td>
 
@@ -393,7 +416,7 @@ export default function StudentManagementModal({ isOpen, onClose, onRefreshStats
 
       </div>
 
-      {inspectingStudent && (
+      {canViewDocuments && inspectingStudent?.role === 'student' && (
         <DocumentViewerModal
           isOpen={!!inspectingStudent}
           onClose={() => setInspectingStudent(null)}

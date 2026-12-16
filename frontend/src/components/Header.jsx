@@ -92,7 +92,7 @@ export default function Header({
             {destinations.map(({ id, label, icon: Icon, description }) => <button key={id} type="button" onClick={() => handleTabClick(id)} aria-current={currentTab === id ? 'page' : undefined} title={description} className={`px-3 py-1.5 rounded-lg flex items-center gap-2 font-bold whitespace-nowrap ${currentTab === id ? 'bg-[#2C6B3F] text-white' : 'text-[#605D55] dark:text-[#B3AFA6]'}`}><Icon size={14} />{label}{id === 'library' && totalLibraryItems > 0 && <span className="text-xs">{totalLibraryItems}</span>}</button>)}
           </nav>
 
-          <div className="flex items-center gap-2 font-mono-meta text-xs shrink-0">
+          <div className="research-header-actions flex items-center gap-2 font-mono-meta text-xs shrink-0">
             {isAuthenticated ? (
               <>
                 {isStaff && (hasPermission?.('students.view') || isAdmin) && (

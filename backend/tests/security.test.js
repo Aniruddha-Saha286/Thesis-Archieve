@@ -98,6 +98,19 @@ function runSecurityTests() {
     return userRole === 'admin' ? 'approved' : 'pending';
   }
 
+  const { canReadPublication } = require('../utils/publicationAccess');
+  const draft = { submittedBy: 'student-1', status: 'rejected', isApproved: true };
+  const student = { _id: 'student-1', role: 'student', status: 'approved' };
+  const documentReviewer = { role: 'editor', permissions: ['documents.view'] };
+  const publicationModerator = { role: 'editor', permissions: ['publications.moderate'] };
+  assert.strictEqual(canReadPublication(null, draft), false);
+  assert.strictEqual(canReadPublication(documentReviewer, draft), false);
+  assert.strictEqual(canReadPublication(publicationModerator, draft), true);
+  assert.strictEqual(canReadPublication(student, draft), true);
+  assert.strictEqual(canReadPublication({ ...student, status: 'banned' }, draft), false);
+  assert.strictEqual(canReadPublication(null, { status: 'approved' }), true);
+  assert.strictEqual(canReadPublication(null, { isApproved: true }), true);
+
   assert.strictEqual(determineSubmissionStatus('student'), 'pending', 'Student submissions must default to pending review');
   assert.strictEqual(determineSubmissionStatus('user'), 'pending', 'User submissions must default to pending review');
 

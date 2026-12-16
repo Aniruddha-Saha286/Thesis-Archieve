@@ -1,20 +1,25 @@
 const express = require('express');
 const router = express.Router();
+const { authenticateToken, requireApproved } = require('../middleware/auth');
 const { suggestInstitutions } = require('../services/institutionService');
 const { getInstitutionResearchLandscape } = require('../services/institutionAnalyticsService');
 const { analyticsLimiter } = require('../middleware/rateLimit');
+const { readLookup, readOpenAlexId } = require('../utils/discoveryInput');
+
+router.use(authenticateToken, requireApproved);
 
 router.get('/suggest', async (req, res) => {
   try {
-    const { q, query, academic_only, limit } = req.query;
-    const searchTerm = (q || query || '').trim();
-    const isAcademicOnly = academic_only === undefined || academic_only === 'true' || academic_only === true;
-    const limitNum = Math.min(25, Math.max(1, parseInt(limit) || 10));
+    const { academic_only } = req.query;
+    const input = readLookup(req.query);
+    if (!input || (academic_only !== undefined && !['true', 'false'].includes(academic_only))) {
+      return res.status(400).json({ message: 'Enter one institution search term and a result limit of 1 to 25.' });
+    }
 
     const results = await suggestInstitutions({
-      query: searchTerm,
-      academicOnly: isAcademicOnly,
-      limit: limitNum,
+      query: input.searchTerm,
+      academicOnly: academic_only !== 'false',
+      limit: input.limit,
     });
 
     return res.json(results);
@@ -26,8 +31,18 @@ router.get('/suggest', async (req, res) => {
 
 router.get('/:id/analytics', analyticsLimiter, async (req, res) => {
   try {
-    const { id } = req.params;
+    const id = readOpenAlexId(req.params.id, 'I');
     const { fromYear, toYear, forceRefresh } = req.query;
+    const validYear = value => value === undefined || (typeof value === 'string' && /^\d{4}$/.test(value) && Number(value) >= 1600 && Number(value) <= new Date().getFullYear() + 1);
+    if (
+      !id ||
+      !validYear(fromYear) ||
+      !validYear(toYear) ||
+      (fromYear && toYear && Number(fromYear) > Number(toYear)) ||
+      (forceRefresh !== undefined && !['true', 'false'].includes(forceRefresh))
+    ) {
+      return res.status(400).json({ message: 'Enter a valid OpenAlex institution and publication-year range.' });
+    }
 
     const result = await getInstitutionResearchLandscape({
       institutionId: id,

@@ -414,6 +414,13 @@ export default function ProposeThesisModal({ isOpen, onClose, onCreated, onSucce
             </div>
           </div>
 
+          <label className="block space-y-1">
+            <span className="font-medium">Code repository link (optional)</span>
+            <input type="url" name="codeUrl" value={formData.codeUrl} onChange={handleChange} maxLength={2048}
+              placeholder="https://github.com/owner/repository"
+              className="w-full rounded-sm border border-[#D5D1C7] bg-[#FAF9F5] px-3 py-2 dark:border-[#383530] dark:bg-[#201F1C]" />
+          </label>
+
           <div className="pt-2">
             <button
               type="submit"

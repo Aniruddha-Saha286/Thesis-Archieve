@@ -5,6 +5,7 @@ const User = require('./models/User');
 const { presence } = require('./services/presenceService');
 const { isAllowedOrigin } = require('./utils/allowedOrigins');
 const { getMaintenanceStatus } = require('./services/systemSettingService');
+const { isPublicPublication } = require('./utils/publicationAccess');
 
 let io = null;
 let maintenanceRestricted = true;
@@ -24,8 +25,8 @@ function assignSocketRooms(socket, user) {
     presence.remove(socket.id);
     return;
   }
-  socket.join('archive');
   if (!user) return;
+  if (user.status === 'approved' || ['admin', 'editor'].includes(user.role)) socket.join('archive');
   socket.join(`account-feed:${user.id}`);
 
   if (user.role === 'admin' && user.status === 'approved') {
@@ -336,9 +337,18 @@ function emitThesisUpdated(thesis) {
   });
 }
 
-function emitThesisDeleted(thesisId) {
+function emitThesisModerated(thesis, { wasPublic = false } = {}) {
   if (!io) return;
-  io.to('archive').emit('thesis:deleted', { thesisId: String(thesisId) });
+  emitToAdmins('admin:thesis_updated', { thesisId: String(thesis._id) });
+  if (isPublicPublication(thesis)) emitThesisUpdated(thesis);
+  else if (wasPublic) io.to('archive').emit('thesis:catalog_changed');
+}
+
+function emitThesisDeleted(thesis) {
+  if (!io) return;
+  const payload = { thesisId: String(thesis._id) };
+  emitToAdmins('admin:thesis_deleted', payload);
+  if (isPublicPublication(thesis)) io.to('archive').emit('thesis:deleted', payload);
 }
 
 function emitThesisPinned(thesisId, isPinned) {
@@ -354,17 +364,31 @@ function emitToUser(userId, event, payload) {
 
 function emitToAdmins(event, payload) {
   if (!io) return;
-  io.to('role:admin').emit(event, payload);
-
+  let audience = io.to('role:admin');
   if (event.includes('payment')) {
-    io.to('perm:payments.view').emit(event, payload);
+    audience = audience.to('perm:payments.view');
   } else if (event.includes('student')) {
-    io.to('perm:students.view').emit(event, payload);
+    audience = audience.to('perm:students.view');
   } else if (event.includes('thesis')) {
-    io.to('perm:publications.moderate').emit(event, payload);
+    audience = audience.to('perm:publications.moderate');
   } else if (event.includes('report')) {
-    io.to('perm:reports.moderate').emit(event, payload);
+    audience = audience.to('perm:reports.moderate');
   }
+  audience.emit(event, payload);
+}
+
+function emitAdminNotification(payload, deliveredIds = []) {
+  if (!io) return;
+  const permission = {
+    feedback_new: 'reports.moderate',
+    payment_claim: 'payments.view',
+    report_created: 'reports.moderate',
+    verification_request: 'students.view',
+  }[payload.type];
+  let audience = io.to('role:admin');
+  if (permission) audience = audience.to(`perm:${permission}`);
+  if (deliveredIds.length) audience = audience.except(deliveredIds.map(id => `account-feed:${id}`));
+  audience.emit('notification:new', payload);
 }
 
 module.exports = {
@@ -378,8 +402,10 @@ module.exports = {
   emitStudentProfileUpdated,
   emitThesisCreated,
   emitThesisUpdated,
+  emitThesisModerated,
   emitThesisDeleted,
   emitThesisPinned,
   emitToUser,
   emitToAdmins,
+  emitAdminNotification,
 };

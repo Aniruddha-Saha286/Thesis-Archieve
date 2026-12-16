@@ -115,7 +115,7 @@ async function runSharingRouteTests() {
     assert.equal(otherMatrix.body.rows[0].methodology, 'Not extracted');
     assert(!JSON.stringify(otherMatrix.body).includes('SECRET NOTE'));
     assert.equal((await request(port, 'POST', '/api/research/matrix', { papers: Array(11).fill({ paperId: 'one' }) }, token)).status, 400);
-    assert.equal((await request(port, 'GET', '/api/research/suggestions?q=Approved')).body.suggestions[0], 'Approved title');
+    assert.equal((await request(port, 'GET', '/api/research/suggestions?q=Approved', undefined, token)).body.suggestions[0], 'Approved title');
   } finally {
     if (server) await new Promise(resolve => server.close(resolve));
     User.findById = original.findById; User.findOne = original.findOne; User.updateOne = original.updateOne; Thesis.find = original.thesisFind; Thesis.aggregate = original.aggregate;

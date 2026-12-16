@@ -7,7 +7,7 @@ const User = require('../models/User');
 const AuditEvent = require('../models/AuditEvent');
 const Notification = require('../models/Notification');
 const { PresenceTracker, presence } = require('../services/presenceService');
-const { initSocket, emitToUser } = require('../socket');
+const { initSocket, emitToUser, emitToAdmins, emitAdminNotification, emitThesisModerated } = require('../socket');
 
 function event(socket, name) {
   return new Promise((resolve, reject) => {
@@ -46,6 +46,14 @@ async function runRealtimeControlsTests() {
   AuditEvent.create = async data => { audits.push(data); return data; };
   const app = express(); app.use(express.json());
   app.use('/api/admin', require('../routes/admin')); app.use('/api/auth', require('../routes/auth'));
+  app.use('/api/user', require('../routes/user'));
+  app.use('/api/research', require('../routes/research'));
+  app.use('/api/membership', require('../routes/membership'));
+  app.use('/api/thesis', require('../routes/thesis'));
+  app.use('/api/upload', require('../routes/upload'));
+  app.use('/api/analytics', require('../routes/analytics'));
+  app.use('/api/authors', require('../routes/authors'));
+  app.use('/api/institutions', require('../routes/institutions'));
   app.get('/protected', require('../middleware/auth').authenticateToken, (req, res) => res.json({ ok: true }));
   const server = http.createServer(app); const io = initSocket(server);
   const clients = [];
@@ -63,12 +71,68 @@ async function runRealtimeControlsTests() {
     };
     const studentSocket = await open(student, { extraHeaders: { Origin: 'https://thesis-archieve.vercel.app' } });
     const adminSocket = await open(admin);
+    const approvedSocket = await open(other);
+    assert(!io.sockets.sockets.get(studentSocket.id).rooms.has('archive'));
     studentSocket.emit('presence:heartbeat', { active: true });
     const pulse = event(adminSocket, 'admin:presence'); adminSocket.emit('presence:subscribe');
     assert((await pulse).users.some(user => user.userId === student._id));
     assert.strictEqual((await request('/api/admin/presence', { as: null })).status, 401);
     assert.strictEqual((await request('/api/admin/presence', { as: student })).status, 403);
     assert.strictEqual((await request('/api/admin/presence')).status, 200);
+    assert.strictEqual((await request('/api/user/saved-papers', { as: student })).status, 403);
+    assert.strictEqual((await request('/api/research/matrix', { as: student, method: 'POST', body: {} })).status, 403);
+    assert.strictEqual((await request('/api/membership/orders', { as: student, method: 'POST', body: {} })).status, 403);
+    assert.strictEqual((await request('/api/thesis', { as: null })).status, 401);
+    assert.strictEqual((await request('/api/thesis/publishers/list', { as: student })).status, 403);
+    assert.strictEqual((await request('/api/research/trends', { as: student })).status, 403);
+    assert.strictEqual((await request('/api/analytics/institutions/I123', { as: null })).status, 401);
+    assert.strictEqual((await request('/api/analytics/institutions/I123', { as: student })).status, 403);
+    assert.strictEqual((await request('/api/authors/search?q=nlp', { as: null })).status, 401);
+    assert.strictEqual((await request('/api/authors/search?q=nlp', { as: student })).status, 403);
+    assert.strictEqual((await request('/api/institutions/suggest?q=dhaka', { as: null })).status, 401);
+    assert.strictEqual((await request('/api/institutions/suggest?q=dhaka', { as: student })).status, 403);
+    assert.strictEqual((await request('/api/thesis/507f1f77bcf86cd799439011/report', { as: null, method: 'POST', body: { issueType: 'other', description: 'Check' } })).status, 401);
+    assert.strictEqual((await request('/api/thesis/507f1f77bcf86cd799439011/report', { as: student, method: 'POST', body: { issueType: 'other', description: 'Check' } })).status, 403);
+    assert.strictEqual((await request('/api/upload/thesis-pdf', { as: student, method: 'POST', body: {} })).status, 403);
+    assert.strictEqual((await request('/api/admin/system/maintenance')).data.enabled, false);
+    const merchant = process.env.BKASH_MERCHANT_NUMBER;
+    const legacy = process.env.ENABLE_LEGACY_ID_CARD_UPLOAD;
+    try {
+      delete process.env.BKASH_MERCHANT_NUMBER;
+      delete process.env.ENABLE_LEGACY_ID_CARD_UPLOAD;
+      const missingMerchant = await request('/api/membership/orders', { as: other, method: 'POST', body: { planCode: 'premium_6m' } });
+      assert.strictEqual(missingMerchant.status, 503);
+      assert.strictEqual(missingMerchant.data.available, false);
+      assert.strictEqual((await request('/api/upload/id-card', { as: student, method: 'POST', body: {} })).status, 410);
+    } finally {
+      if (merchant !== undefined) process.env.BKASH_MERCHANT_NUMBER = merchant;
+      if (legacy !== undefined) process.env.ENABLE_LEGACY_ID_CARD_UPLOAD = legacy;
+    }
+    const staffEvents = [];
+    adminSocket.on('admin:student_updated', data => staffEvents.push(data));
+    const notifications = [];
+    adminSocket.on('notification:new', data => notifications.push(data));
+    emitToAdmins('admin:student_updated', { studentId: student._id });
+    const alert = { type: 'verification_request', title: 'Review application' };
+    emitToUser(admin._id, 'notification:new', alert);
+    emitAdminNotification(alert, [admin._id]);
+    let catalogClearedOnPending = false;
+    const onPendingClear = () => { catalogClearedOnPending = true; };
+    approvedSocket.on('thesis:catalog_changed', onPendingClear);
+    const pendingModeration = event(adminSocket, 'admin:thesis_updated');
+    emitThesisModerated({ _id: 'pending-publication', status: 'rejected' }, { wasPublic: false });
+    assert.strictEqual((await pendingModeration).thesisId, 'pending-publication');
+    await new Promise(resolve => setTimeout(resolve, 60));
+    approvedSocket.off('thesis:catalog_changed', onPendingClear);
+    assert.strictEqual(catalogClearedOnPending, false, 'Rejecting an unpublished pending thesis must not reset student catalogs');
+
+    const catalogue = event(approvedSocket, 'thesis:catalog_changed');
+    const moderation = event(adminSocket, 'admin:thesis_updated');
+    emitThesisModerated({ _id: 'fixture-publication', status: 'rejected' }, { wasPublic: true });
+    assert.strictEqual((await moderation).thesisId, 'fixture-publication');
+    await catalogue;
+    assert.strictEqual(staffEvents.length, 1);
+    assert.strictEqual(notifications.length, 1);
     const editorSocket = await open(editor);
     const connectedEditor = io.sockets.sockets.get(editorSocket.id);
     assert(connectedEditor.rooms.has('perm:students.view'));
@@ -122,6 +186,60 @@ async function runRealtimeControlsTests() {
     await request(`/api/admin/student/${student._id}/ban`, { method: 'POST', body: { reason: 'Approved account test' } });
     assert.strictEqual((await request(`/api/admin/student/${student._id}/unban`, { method: 'POST' })).data.student.status, 'approved');
     assert(audits.some(a => a.action === 'STUDENT_REINSTATED'));
+
+    // Standalone MongoDB fallback + upvote decrement check for student deletion
+    const mongoose = require('mongoose');
+    const Thesis = require('../models/Thesis');
+    const Feedback = require('../models/Feedback');
+    const SearchSession = require('../models/SearchSession');
+    const PaperSummary = require('../models/PaperSummary');
+    const MembershipOrder = require('../models/MembershipOrder');
+    const PaymentSubmission = require('../models/PaymentSubmission');
+    const MembershipPeriod = require('../models/MembershipPeriod');
+    const TrialGrant = require('../models/TrialGrant');
+    const delOrig = {
+      tx: mongoose.connection.transaction,
+      userDel: User.findOneAndDelete,
+      notifDel: Notification.deleteMany,
+      fbDel: Feedback.deleteMany,
+      ssDel: SearchSession.deleteMany,
+      psDel: PaperSummary.deleteMany,
+      thUpd: Thesis.updateMany,
+      moUpd: MembershipOrder.updateMany,
+      payUpd: PaymentSubmission.updateMany,
+      mpUpd: MembershipPeriod.updateMany,
+      tgUpd: TrialGrant.updateMany,
+    };
+    const thesisUpdates = [];
+    try {
+      mongoose.connection.transaction = async () => { throw Object.assign(new Error('Transaction numbers are only allowed on a replica set member or mongos'), { code: 20 }); };
+      User.findOneAndDelete = async (filter) => (String(filter._id) === student._id && filter.role === 'student' ? { ...student } : null);
+      Notification.deleteMany = async () => ({});
+      Feedback.deleteMany = async () => ({});
+      SearchSession.deleteMany = async () => ({});
+      PaperSummary.deleteMany = async () => ({});
+      Thesis.updateMany = async (filter, update) => { thesisUpdates.push({ filter, update }); return {}; };
+      MembershipOrder.updateMany = async () => ({});
+      PaymentSubmission.updateMany = async () => ({});
+      MembershipPeriod.updateMany = async () => ({});
+      TrialGrant.updateMany = async () => ({});
+      const deleted = await request(`/api/admin/student/${student._id}`, { method: 'DELETE' });
+      assert.strictEqual(deleted.status, 200);
+      assert(thesisUpdates.some(u => u.update?.$pull?.upvotedBy && u.update?.$inc?.upvotes === -1));
+      assert(thesisUpdates.some(u => u.update?.$set?.upvotes === 0));
+    } finally {
+      mongoose.connection.transaction = delOrig.tx;
+      User.findOneAndDelete = delOrig.userDel;
+      Notification.deleteMany = delOrig.notifDel;
+      Feedback.deleteMany = delOrig.fbDel;
+      SearchSession.deleteMany = delOrig.ssDel;
+      PaperSummary.deleteMany = delOrig.psDel;
+      Thesis.updateMany = delOrig.thUpd;
+      MembershipOrder.updateMany = delOrig.moUpd;
+      PaymentSubmission.updateMany = delOrig.payUpd;
+      MembershipPeriod.updateMany = delOrig.mpUpd;
+      TrialGrant.updateMany = delOrig.tgUpd;
+    }
     const switched = event(adminSocket, 'auth:authenticated'); adminSocket.emit('auth:authenticate', token(other)); await switched;
     const serverSocket = io.sockets.sockets.get(adminSocket.id);
     assert(!serverSocket.rooms.has(`user:${admin._id}`)); assert(!serverSocket.rooms.has('role:admin'));

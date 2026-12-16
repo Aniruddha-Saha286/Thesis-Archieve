@@ -242,7 +242,9 @@ async function runFeedbackTests() {
     },
   };
   replace(realtime, 'emitToUser', (userId, event, payload) => pushes.toUser.push({ userId, event, payload }));
-  replace(realtime, 'emitToAdmins', (event, payload) => pushes.toAdmins.push({ event, payload }));
+  replace(realtime, 'emitAdminNotification', (payload, excluded) => {
+    if (realtime.getIO()) pushes.toAdmins.push({ event: 'notification:new', payload, excluded });
+  });
   replace(realtime, 'getIO', () => fakeIo);
 
   const realNotifyAdminNewFeedback = emailService.notifyAdminNewFeedback;
@@ -924,11 +926,7 @@ async function runFeedbackTests() {
       assert.strictEqual(pushes.toAdmins[0].payload.type, 'feedback_new');
       assert.deepStrictEqual(pushes.toAdmins[0].payload.data, { feedbackId, category: 'bug' });
 
-      assert.strictEqual(pushes.rooms.length, 1);
-      assert.strictEqual(pushes.rooms[0].room, 'perm:reports.moderate');
-      assert.strictEqual(pushes.rooms[0].except, 'role:admin');
-      assert.strictEqual(pushes.rooms[0].event, 'notification:new');
-      assert.deepStrictEqual(pushes.rooms[0].payload, pushes.toAdmins[0].payload);
+      assert.deepStrictEqual(pushes.toAdmins[0].excluded, pushes.toUser.map(push => push.userId));
 
       assert.strictEqual(emails.toAdmin.length, 1);
       assert.strictEqual(emails.toUser.length, 0);

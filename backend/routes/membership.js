@@ -8,14 +8,46 @@ const MembershipPeriod = require('../models/MembershipPeriod');
 const TrialGrant = require('../models/TrialGrant');
 const AuditEvent = require('../models/AuditEvent');
 const Notification = require('../models/Notification');
-const { authenticateToken } = require('../middleware/auth');
+const { authenticateToken, requireApproved } = require('../middleware/auth');
 const { getEffectiveEntitlements, PLAN_LIMITS } = require('../services/entitlementService');
 const { getPlan, getPublicPlans } = require('../services/planCatalog');
 const { addDhakaDays, addDhakaCalendarMonths, formatDhakaDateTime } = require('../utils/dhakaDate');
-const { emitToUser, emitToAdmins } = require('../socket');
+const { emitToUser, emitToAdmins, emitAdminNotification } = require('../socket');
 const emailService = require('../services/emailService');
 
 router.use(authenticateToken);
+
+function paymentFields(body, requireTransaction = true) {
+  const { trxId, senderNumber, receiptUrl, paymentDateTime } = body || {};
+  const transaction = typeof trxId === 'string' ? trxId.trim().toUpperCase() : '';
+  if ((requireTransaction || trxId !== undefined) && !/^[A-Z0-9]{8,15}$/.test(transaction)) {
+    return { message: 'Enter a bKash transaction ID of 8 to 15 letters or digits.' };
+  }
+  const sender = typeof senderNumber === 'string' ? senderNumber.trim() : '';
+  if (senderNumber !== undefined && (typeof senderNumber !== 'string' || (sender && !/^(?:\+?88)?01\d{9}$/.test(sender)))) {
+    return { message: 'Enter a valid Bangladesh sender number.' };
+  }
+  const receipt = typeof receiptUrl === 'string' ? receiptUrl.trim() : '';
+  if (receiptUrl !== undefined) {
+    if (typeof receiptUrl !== 'string' || receipt.length > 2048) return { message: 'Enter a valid HTTPS receipt link.' };
+    if (receipt) {
+      let url;
+      try { url = new URL(receipt); } catch { return { message: 'Enter a valid HTTPS receipt link.' }; }
+      if (url.protocol !== 'https:' || url.username || url.password) return { message: 'Enter a valid HTTPS receipt link.' };
+    }
+  }
+  const paymentDate = paymentDateTime === undefined ? new Date()
+    : typeof paymentDateTime === 'string' && paymentDateTime.length <= 40 ? new Date(paymentDateTime) : null;
+  if (!paymentDate || Number.isNaN(paymentDate.getTime()) || paymentDate.getTime() > Date.now() + 300000) {
+    return { message: 'Enter a valid payment date and time.' };
+  }
+  return {
+    transaction,
+    sender: senderNumber === undefined ? undefined : sender.replace(/^\+?88/, ''),
+    receipt: receiptUrl === undefined ? undefined : receipt,
+    paymentDate,
+  };
+}
 
 router.get('/plans', (req, res) => {
   return res.json({
@@ -268,16 +300,16 @@ router.post('/trial', async (req, res) => {
   }
 });
 
-router.post('/orders', async (req, res) => {
+router.post('/orders', requireApproved, async (req, res) => {
   try {
     const user = await User.findById(req.user._id);
     if (!user) return res.status(404).json({ message: 'User not found.' });
 
-    const merchantNumber = process.env.BKASH_MERCHANT_NUMBER || '01777000000';
+    const merchantNumber = process.env.BKASH_MERCHANT_NUMBER?.trim().replace(/^\+?88/, '');
     const merchantName = process.env.BKASH_MERCHANT_NAME || 'The Thesis Archive';
     const merchantQr = process.env.BKASH_MERCHANT_QR || '';
 
-    if (!merchantNumber || merchantNumber === 'NONE') {
+    if (!merchantNumber || !/^01[3-9]\d{8}$/.test(merchantNumber)) {
       return res.status(503).json({
         available: false,
         message: 'Online bKash collection is currently undergoing maintenance. Please contact depository staff.',
@@ -285,6 +317,9 @@ router.post('/orders', async (req, res) => {
     }
 
     const { planCode, plan } = req.body || {};
+    if ([planCode, plan].some(value => value !== undefined && typeof value !== 'string')) {
+      return res.status(400).json({ message: 'Select a valid paid membership plan.' });
+    }
     const targetPlanCode = planCode || plan || 'premium_6m';
     const planDef = getPlan(targetPlanCode);
 
@@ -365,13 +400,16 @@ router.post('/orders', async (req, res) => {
   }
 });
 
-router.post('/payments', async (req, res) => {
+router.post('/payments', requireApproved, async (req, res) => {
   try {
-    const { orderId, trxId, senderNumber, paymentDateTime, receiptUrl } = req.body;
+    const { orderId } = req.body || {};
 
-    if (typeof orderId !== 'string' || !/^[a-f\d]{24}$/i.test(orderId) || typeof trxId !== 'string' || !trxId.trim()) {
+    if (typeof orderId !== 'string' || !/^[a-f\d]{24}$/i.test(orderId)) {
       return res.status(400).json({ message: 'Order reference and bKash Transaction ID (TrxID) are required.' });
     }
+    const fields = paymentFields(req.body);
+    if (fields.message) return res.status(400).json({ message: fields.message });
+    const { transaction: normalizedTrxId, sender, receipt, paymentDate } = fields;
 
     const order = await MembershipOrder.findById(orderId);
     if (!order || String(order.user) !== String(req.user._id)) {
@@ -385,15 +423,7 @@ router.post('/payments', async (req, res) => {
       });
     }
 
-    const normalizedTrxId = trxId.trim().toUpperCase();
-
-    if (!/^[A-Z0-9]{8,15}$/.test(normalizedTrxId)) {
-      return res.status(400).json({
-        message: 'Invalid bKash Transaction ID format. TrxID must be 8 to 15 alphanumeric characters (e.g. BKA12345678).',
-      });
-    }
-
-    const existingForOrder = await PaymentSubmission.findOne({ order: order._id });
+    let existingForOrder = await PaymentSubmission.findOne({ order: order._id });
     if (existingForOrder) {
       if (existingForOrder.status === 'rejected') {
         const duplicateOther = await PaymentSubmission.findOne({
@@ -408,17 +438,15 @@ router.post('/payments', async (req, res) => {
           });
         }
 
-        const paymentDate = paymentDateTime ? new Date(paymentDateTime) : new Date();
-        existingForOrder.trxId = trxId.trim();
-        existingForOrder.normalizedTrxId = normalizedTrxId;
-        existingForOrder.senderNumber = (senderNumber || '').trim();
-        existingForOrder.paymentDateTime = isNaN(paymentDate.getTime()) ? new Date() : paymentDate;
-        existingForOrder.receiptUrl = (receiptUrl || '').trim();
-        existingForOrder.status = 'submitted';
-        existingForOrder.rejectionReason = '';
-        existingForOrder.reviewedBy = null;
-        existingForOrder.reviewedAt = null;
-        await existingForOrder.save();
+        const updated = await PaymentSubmission.findOneAndUpdate(
+          { _id: existingForOrder._id, user: req.user._id, status: 'rejected' },
+          { $set: { trxId: normalizedTrxId, normalizedTrxId, senderNumber: sender || '', paymentDateTime: paymentDate,
+            receiptUrl: receipt || '', status: 'submitted', rejectionReason: '', reviewedBy: null, reviewedAt: null } },
+          { new: true, runValidators: true },
+        );
+        if (!updated) return res.status(409).json({ message: 'This payment changed. Refresh your payment history.' });
+        existingForOrder = updated;
+        emitToAdmins('admin:payment_updated', { submissionId: String(updated._id), status: updated.status });
 
         await AuditEvent.create({
           actor: req.user._id,
@@ -466,7 +494,7 @@ router.post('/payments', async (req, res) => {
             await adminNotif.save();
             emitToUser(String(adminUser._id), 'notification:new', adminNotif);
           }
-          emitToAdmins('notification:new', notifPayload);
+          emitAdminNotification(notifPayload, adminUser ? [String(adminUser._id)] : []);
         } catch (notifErr) {
           console.error('[Membership] In-app notification error:', notifErr.message);
         }
@@ -502,22 +530,21 @@ router.post('/payments', async (req, res) => {
       });
     }
 
-    const paymentDate = paymentDateTime ? new Date(paymentDateTime) : new Date();
-
     const submission = new PaymentSubmission({
       order: order._id,
       user: req.user._id,
       paymentProvider: 'bkash',
-      trxId: trxId.trim(),
+      trxId: normalizedTrxId,
       normalizedTrxId,
-      senderNumber: (senderNumber || '').trim(),
-      paymentDateTime: isNaN(paymentDate.getTime()) ? new Date() : paymentDate,
+      senderNumber: sender || '',
+      paymentDateTime: paymentDate,
       claimedAmountPaisa: order.pricePaisa,
-      receiptUrl: (receiptUrl || '').trim(),
+      receiptUrl: receipt || '',
       status: 'submitted',
     });
 
     await submission.save();
+    emitToAdmins('admin:payment_updated', { submissionId: String(submission._id), status: submission.status });
 
     await AuditEvent.create({
       actor: req.user._id,
@@ -565,7 +592,7 @@ router.post('/payments', async (req, res) => {
         await adminNotif.save();
         emitToUser(String(adminUser._id), 'notification:new', adminNotif);
       }
-      emitToAdmins('notification:new', notifPayload);
+      emitAdminNotification(notifPayload, adminUser ? [String(adminUser._id)] : []);
     } catch (notifErr) {
       console.error('[Membership] In-app notification error:', notifErr.message);
     }
@@ -622,9 +649,14 @@ router.get('/payments/history', async (req, res) => {
   }
 });
 
-router.post('/payments/:id/correct', async (req, res) => {
+router.post('/payments/:id/correct', requireApproved, async (req, res) => {
   try {
-    const { trxId, receiptUrl, senderNumber } = req.body;
+    if (!/^[a-f\d]{24}$/i.test(req.params.id)) return res.status(400).json({ message: 'Invalid payment ID.' });
+    const fields = paymentFields(req.body, false);
+    if (fields.message) return res.status(400).json({ message: fields.message });
+    if (!fields.transaction && fields.sender === undefined && fields.receipt === undefined) {
+      return res.status(400).json({ message: 'Enter payment details to correct.' });
+    }
     const submission = await PaymentSubmission.findOne({
       _id: req.params.id,
       user: req.user._id,
@@ -638,12 +670,9 @@ router.post('/payments/:id/correct', async (req, res) => {
       return res.status(400).json({ message: 'Approved payments cannot be altered.' });
     }
 
-    if (trxId && trxId.trim()) {
-      const normalizedTrxId = trxId.trim().toUpperCase();
-      if (!/^[A-Z0-9]{8,15}$/.test(normalizedTrxId)) {
-        return res.status(400).json({ message: 'Invalid Transaction ID format.' });
-      }
-
+    const updates = { status: 'submitted', rejectionReason: '', reviewedBy: null, reviewedAt: null };
+    if (fields.transaction) {
+      const normalizedTrxId = fields.transaction;
       const duplicate = await PaymentSubmission.findOne({
         paymentProvider: 'bkash',
         normalizedTrxId,
@@ -653,29 +682,34 @@ router.post('/payments/:id/correct', async (req, res) => {
         return res.status(409).json({ message: 'Transaction ID is already in use by another record.' });
       }
 
-      submission.trxId = trxId.trim();
-      submission.normalizedTrxId = normalizedTrxId;
+      updates.trxId = normalizedTrxId;
+      updates.normalizedTrxId = normalizedTrxId;
     }
 
-    if (receiptUrl !== undefined) submission.receiptUrl = receiptUrl.trim();
-    if (senderNumber !== undefined) submission.senderNumber = senderNumber.trim();
-    submission.status = 'submitted';
-    await submission.save();
+    if (fields.receipt !== undefined) updates.receiptUrl = fields.receipt;
+    if (fields.sender !== undefined) updates.senderNumber = fields.sender;
+    const corrected = await PaymentSubmission.findOneAndUpdate(
+      { _id: submission._id, user: req.user._id, status: { $ne: 'approved' } },
+      { $set: updates }, { new: true, runValidators: true },
+    );
+    if (!corrected) return res.status(409).json({ message: 'This payment changed. Refresh your payment history.' });
+    emitToAdmins('admin:payment_updated', { submissionId: String(corrected._id), status: corrected.status });
 
     await AuditEvent.create({
       actor: req.user._id,
       action: 'payment.corrected',
       targetType: 'PaymentSubmission',
       targetId: String(submission._id),
-      metadata: { correctedTrxId: submission.normalizedTrxId },
+      metadata: { correctedTrxId: corrected.normalizedTrxId },
       ipAddress: req.ip || '',
     });
 
     return res.json({
       message: 'Payment details updated. Re-queued for admin verification.',
-      submission,
+      submission: corrected,
     });
   } catch (err) {
+    if (err.code === 11000) return res.status(409).json({ message: 'Transaction ID is already in use by another record.' });
     console.error('[routes/membership.js] Failed to update payment submission:', err);
     return res.status(500).json({ message: 'Failed to update payment submission.' });
   }

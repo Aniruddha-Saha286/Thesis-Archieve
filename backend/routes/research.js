@@ -20,7 +20,7 @@ router.get('/radar', authenticateToken, requireApproved, async (req, res) => {
   catch { res.status(503).json({ message: 'Research Radar is temporarily unavailable. Try again shortly.' }); }
 });
 
-router.get('/suggestions', async (req, res) => {
+router.get('/suggestions', authenticateToken, requireApproved, async (req, res) => {
   const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 100) : '';
   if (q.length < 2) return res.json({ suggestions: [] });
   try {
@@ -33,7 +33,7 @@ router.get('/suggestions', async (req, res) => {
   } catch { res.status(503).json({ message: 'Suggestions are temporarily unavailable.' }); }
 });
 
-router.get('/trends', async (_req, res) => {
+router.get('/trends', authenticateToken, requireApproved, async (_req, res) => {
   try {
     const now = new Date(); const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
     const result = await metadataCache.get('trends:' + start.toISOString(), async () => ({
@@ -45,14 +45,14 @@ router.get('/trends', async (_req, res) => {
   } catch { res.status(503).json({ message: 'Topic activity is temporarily unavailable.' }); }
 });
 
-router.post('/neighborhood', async (req, res) => {
+router.post('/neighborhood', authenticateToken, requireApproved, async (req, res) => {
   const paper = req.body?.paper;
   if (!paper || typeof paper !== 'object' || Array.isArray(paper)) return res.status(400).json({ message: 'A seed paper is required.' });
   try { res.json(await neighborhood({ id: paper.id, catalogId: paper.catalogId, doi: paper.doi, ids: paper.ids })); }
   catch { res.status(503).json({ message: 'Citation sources could not be reached. Try again later.' }); }
 });
 
-router.post('/matrix', authenticateToken, async (req, res) => {
+router.post('/matrix', authenticateToken, requireApproved, async (req, res) => {
   const selections = req.body?.papers;
   if (!Array.isArray(selections) || !selections.length || selections.length > 10 || selections.some(p => !p || typeof p !== 'object' || typeof p.paperId !== 'string' || !p.paperId.trim() || p.paperId.length > 200) || new Set(selections.map(p => p.paperId)).size !== selections.length) {
     return res.status(400).json({ message: 'Select between 1 and 10 papers.' });
@@ -86,7 +86,7 @@ router.get('/shared/:token', async (req, res) => {
   } catch { res.status(500).json({ message: 'The shared collection could not be loaded.' }); }
 });
 
-router.post('/collections/:id/share', authenticateToken, async (req, res) => {
+router.post('/collections/:id/share', authenticateToken, requireApproved, async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ message: 'Invalid collection.' });
   try {
     const user = await User.findById(req.user._id).select('collections');

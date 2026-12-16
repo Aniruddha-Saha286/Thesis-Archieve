@@ -22,7 +22,10 @@ export const DEFAULT_URL_STATE = Object.freeze({
 
 function cleanYear(value) {
   const text = String(value || '').trim();
-  return /^(1[5-9]|20)\d{2}$/.test(text) ? text : '';
+  if (!/^\d{4}$/.test(text)) return '';
+  const year = Number(text);
+  const maxYear = new Date().getFullYear() + 5;
+  return year >= 1800 && year <= maxYear ? String(year) : '';
 }
 
 function cleanText(value, max) {
@@ -43,6 +46,10 @@ export function parseUrlState(search) {
   const institutionName = cleanText(params.get('institutionName'), 200);
   const authorId = cleanId(params.get('author'));
   const citations = params.get('citations') || '';
+
+  const rawFrom = cleanYear(params.get('from'));
+  const rawTo = cleanYear(params.get('to'));
+  const [from, to] = rawFrom && rawTo && Number(rawFrom) > Number(rawTo) ? [rawTo, rawFrom] : [rawFrom, rawTo];
 
   return {
     view: VIEWS.includes(view) ? view : DEFAULT_URL_STATE.view,
@@ -75,8 +82,8 @@ export function parseUrlState(search) {
     program: ['cse','eee','business','pharmacy'].includes(params.get('program')) ? params.get('program') : '',
     pdf: params.get('pdf') === '1',
     oa: params.get('oa') === '1',
-    from: cleanYear(params.get('from')),
-    to: cleanYear(params.get('to')),
+    from,
+    to,
     paper: cleanText(params.get('paper'), 200),
     doi: cleanText(params.get('doi'), 200),
   };
@@ -126,6 +133,10 @@ export function buildUrl(state, pathname = '/') {
 export function paperParams(paper) {
   if (!paper) return { paper: '', doi: '' };
   const id = String(paper._id || paper.id || '').trim();
+  const rawFrom = cleanYear(params.get('from'));
+  const rawTo = cleanYear(params.get('to'));
+  const [from, to] = rawFrom && rawTo && Number(rawFrom) > Number(rawTo) ? [rawTo, rawFrom] : [rawFrom, rawTo];
+
   return { paper: id.slice(0, 200), doi: paper.doi ? String(paper.doi).trim().slice(0, 200) : '' };
 }
 

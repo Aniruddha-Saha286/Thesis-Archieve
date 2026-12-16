@@ -4,6 +4,7 @@ import axios from 'axios';
 import LiteratureExport from './LiteratureExport';
 import { useAuth } from '../context/AuthContext';
 import { cacheOfflineLibrary, offlineLibrary } from '../utils/offlineLibrary';
+import { safeResourceLink } from '../utils/resourceLinks';
 import { Bookmark, Trash2, Edit3, Check, FileText, Quote, Scale, ExternalLink, Plus, Search } from 'lucide-react';
 import { useSocket } from '../context/SocketContext';
 
@@ -178,9 +179,9 @@ export default function SavedPapersModal({ isOpen, onClose, onCite, onAddToCompa
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0 font-mono-meta text-xs">
-                      {paper.pdfUrl && (
+                      {safeResourceLink(paper.pdfUrl) && (
                         <a
-                          href={paper.pdfUrl}
+                          href={safeResourceLink(paper.pdfUrl)}
                           target="_blank"
                           rel="noreferrer"
                           className="p-1.5 bg-white dark:bg-[#1A1916] border border-[#D5D1C7] dark:border-[#38352F] hover:border-[#1C1B18] dark:hover:border-amber-400 text-[#1C1B18] dark:text-[#F0EDE6] rounded-sm flex items-center gap-1 text-[11px]"

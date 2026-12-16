@@ -5,6 +5,7 @@ import CitationExplorer from './CitationExplorer';
 import PaperReadingPane from './PaperReadingPane';
 import { useAuth } from '../context/AuthContext';
 import { buildSummaryView, buildSummaryCopyText, buildFullTextView, buildFullTextCopyText } from '../utils/summarySections';
+import { safeResourceLink } from '../utils/resourceLinks';
 import {
   FileText,
   Database,
@@ -290,7 +291,6 @@ export default function PublicationDetailModal({
         paper: {
           title: thesis.title,
           abstract: thesis.abstract || "",
-          abstract: thesis.abstract,
           doi: thesis.doi || '',
           pdfUrl: thesis.pdfUrl || '',
         },
@@ -440,7 +440,12 @@ export default function PublicationDetailModal({
   const isLocalRecord = /local (archive|repository)|thesis archive/i.test(sourceName) || /^THESIS-/.test(String(thesis.catalogId || ''));
   const accessState = thesis.isOpenAccess === true ? 'open' : thesis.isOpenAccess === false ? 'closed' : isLocalRecord ? 'open' : 'unknown';
   const isHarvested = thesis.origin === 'harvest';
-  const originalUrl = /^https?:\/\//i.test(String(thesis.sourceUrl || '')) ? thesis.sourceUrl : '';
+  const originalUrl = safeResourceLink(thesis.sourceUrl);
+  const safePdfUrl = safeResourceLink(thesis.pdfUrl);
+  const safeSourceLink = safePdfUrl || safeResourceLink(thesis.fullTextUrl);
+  const safeFreePdfUrl = safeResourceLink(freePdfState.result?.pdfUrl || freePdfState.result?.landingUrl);
+  const safeDoiUrl = thesis.doi ? safeResourceLink(`https://doi.org/${thesis.doi}`) : '';
+  const safeRetractionUrl = safeResourceLink(thesis.retractionNoticeUrl);
   const sourceDisplay = isHarvested
     ? `${thesis.sourceRepositoryName || sourceName || 'University repository'} (copied from their repository)`
     : isLocalRecord
@@ -580,17 +585,17 @@ export default function PublicationDetailModal({
           <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#F0ECE1] dark:border-[#2C2A26]">
             {(() => {
               const main = 'min-h-[40px] px-3.5 py-2 bg-[#1C1B18] hover:bg-[#2E2C28] dark:bg-[#F0EDE6] dark:hover:bg-[#E2DFD8] text-white dark:text-[#141412] rounded-sm text-sm font-semibold transition flex items-center gap-2 shadow-2xs cursor-pointer';
-              if (isDirectPdf && thesis.pdfUrl) {
+              if (isDirectPdf && safePdfUrl) {
                 return (
-                  <a href={thesis.pdfUrl} target="_blank" rel="noreferrer" className={main}>
+                  <a href={safePdfUrl} target="_blank" rel="noreferrer" className={main}>
                     <FileText className="w-4 h-4 text-amber-400 dark:text-amber-700 shrink-0" />
                     <span>Open PDF</span>
                   </a>
                 );
               }
-              if (freePdfState.result?.found && (freePdfState.result.pdfUrl || freePdfState.result.landingUrl)) {
+              if (freePdfState.result?.found && safeFreePdfUrl) {
                 return (
-                  <a href={freePdfState.result.pdfUrl || freePdfState.result.landingUrl} target="_blank" rel="noreferrer" className={main}>
+                  <a href={safeFreePdfUrl} target="_blank" rel="noreferrer" className={main}>
                     <FileText className="w-4 h-4 text-amber-400 dark:text-amber-700 shrink-0" />
                     <span>{freePdfState.result.pdfUrl ? 'Open free PDF' : 'Open free copy'}</span>
                   </a>
@@ -604,17 +609,17 @@ export default function PublicationDetailModal({
                   </a>
                 );
               }
-              if (thesis.pdfUrl || thesis.fullTextUrl) {
+              if (safeSourceLink) {
                 return (
-                  <a href={thesis.pdfUrl || thesis.fullTextUrl} target="_blank" rel="noreferrer" className={main}>
+                  <a href={safeSourceLink} target="_blank" rel="noreferrer" className={main}>
                     <ExternalLink className="w-4 h-4 text-amber-400 dark:text-amber-700 shrink-0" />
                     <span>View source</span>
                   </a>
                 );
               }
-              if (thesis.doi) {
+              if (safeDoiUrl) {
                 return (
-                  <a href={`https://doi.org/${thesis.doi}`} target="_blank" rel="noreferrer" className={main}>
+                  <a href={safeDoiUrl} target="_blank" rel="noreferrer" className={main}>
                     <ExternalLink className="w-4 h-4 text-amber-400 dark:text-amber-700 shrink-0" />
                     <span>View DOI</span>
                   </a>
@@ -799,9 +804,9 @@ export default function PublicationDetailModal({
                   <p className="text-xs text-red-800 leading-relaxed">
                     This publication has been flagged as retracted or formally disputed by the editorial board or original publisher. Interpret all methodology, conclusions, and empirical data with extreme caution.
                   </p>
-                  {thesis.retractionNoticeUrl && (
+                  {safeRetractionUrl && (
                     <a
-                      href={thesis.retractionNoticeUrl}
+                      href={safeRetractionUrl}
                       target="_blank"
                       rel="noreferrer"
                       className="underline font-bold text-red-950 inline-flex items-center gap-1 pt-1 hover:text-black min-h-[44px]"
@@ -1111,9 +1116,9 @@ export default function PublicationDetailModal({
                   Where to read it
                 </h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 font-mono-meta text-xs">
-                  {isDirectPdf && thesis.pdfUrl && (
+                  {isDirectPdf && safePdfUrl && (
                     <a
-                      href={thesis.pdfUrl}
+                      href={safePdfUrl}
                       target="_blank"
                       rel="noreferrer"
                       className="p-3.5 bg-white border border-[#1C1B18] hover:bg-[#FAF9F5] rounded-sm flex items-center justify-between transition group min-h-[44px] shadow-2xs"
@@ -1129,9 +1134,9 @@ export default function PublicationDetailModal({
                     </a>
                   )}
 
-                  {!isDirectPdf && thesis.pdfUrl && (
+                  {!isDirectPdf && safePdfUrl && (
                     <a
-                      href={thesis.pdfUrl}
+                      href={safePdfUrl}
                       target="_blank"
                       rel="noreferrer"
                       className="p-3.5 bg-white border border-[#D5D1C7] hover:border-[#1C1B18] rounded-sm flex items-center justify-between transition group min-h-[44px] shadow-2xs"
@@ -1165,9 +1170,9 @@ export default function PublicationDetailModal({
                     </a>
                   )}
 
-                  {freePdfState.result?.found && (freePdfState.result.pdfUrl || freePdfState.result.landingUrl) && (
+                  {freePdfState.result?.found && safeFreePdfUrl && (
                     <a
-                      href={freePdfState.result.pdfUrl || freePdfState.result.landingUrl}
+                      href={safeFreePdfUrl}
                       target="_blank"
                       rel="noreferrer"
                       className="p-3.5 bg-emerald-50 border border-emerald-300 hover:border-emerald-600 rounded-sm flex items-center justify-between transition group min-h-[44px] shadow-2xs"
@@ -1356,6 +1361,8 @@ export default function PublicationDetailModal({
                     </span>
                     <div className="space-y-2.5">
                       {datasetsState.linked.map((d) => {
+                        const safeDatasetUrl = safeResourceLink(d.url);
+                        if (!safeDatasetUrl) return null;
                         const isDirect =
                           d.relationType === 'Direct Supplemental Dataset' ||
                           d.relationType === 'IsSupplementTo' ||
@@ -1363,7 +1370,7 @@ export default function PublicationDetailModal({
                         return (
                           <a
                             key={d.id || d.url}
-                            href={d.url}
+                            href={safeDatasetUrl}
                             target="_blank"
                             rel="noreferrer"
                             className={`p-4 rounded-sm flex items-start justify-between gap-3 transition group min-h-[44px] ${
@@ -1421,10 +1428,13 @@ export default function PublicationDetailModal({
                       <span>Discovered Topic Suggestions via DataCite & Zenodo ({datasetsState.related.length})</span>
                     </span>
                     <div className="space-y-2.5">
-                      {datasetsState.related.map((d) => (
+                      {datasetsState.related.map((d) => {
+                        const safeDatasetUrl = safeResourceLink(d.url);
+                        if (!safeDatasetUrl) return null;
+                        return (
                         <a
                           key={d.id || d.url}
-                          href={d.url}
+                          href={safeDatasetUrl}
                           target="_blank"
                           rel="noreferrer"
                           className="p-4 bg-amber-50/40 border border-amber-200 hover:border-amber-600 rounded-sm flex items-start justify-between gap-3 transition group min-h-[44px]"
@@ -1451,7 +1461,8 @@ export default function PublicationDetailModal({
                           </div>
                           <ExternalLink className="w-4 h-4 text-amber-800 shrink-0 mt-1" />
                         </a>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -1829,9 +1840,13 @@ export default function PublicationDetailModal({
                                     {F[link.kind]}
                                   </span>
                                   <span className="min-w-0">
-                                    <a href={link.url} target="_blank" rel="noreferrer" className="text-blue-900 underline break-all hover:text-black">
-                                      {link.url}
-                                    </a>
+                                    {safeResourceLink(link.url) ? (
+                                      <a href={safeResourceLink(link.url)} target="_blank" rel="noreferrer" className="text-blue-900 underline break-all hover:text-black">
+                                        {link.url}
+                                      </a>
+                                    ) : (
+                                      <span className="text-[#524F47] break-all">{link.url}</span>
+                                    )}
                                     {link.context && <span className="block text-[#737067] mt-0.5">“{link.context}”</span>}
                                   </span>
                                 </li>

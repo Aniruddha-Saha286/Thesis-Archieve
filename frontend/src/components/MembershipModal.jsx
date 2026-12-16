@@ -159,6 +159,10 @@ export default function MembershipModal({ isOpen, onClose }) {
       setSubmitError('');
       setSubmitSuccess('');
       const res = await axios.post('/api/membership/orders', { planCode });
+      if (!res.data?.order?.id || !/^01[3-9]\d{8}$/.test(res.data?.paymentInstructions?.merchantNumber || '')) {
+        showNotice('bKash payment details are unavailable. Please try again later.', 'error');
+        return;
+      }
       setActiveOrder(res.data.order);
       setPaymentInstructions(res.data.paymentInstructions);
       setActiveTab('bkash');
@@ -171,7 +175,7 @@ export default function MembershipModal({ isOpen, onClose }) {
 
   const handleSubmitPayment = async (e) => {
     e.preventDefault();
-    if (!activeOrder) {
+    if (!activeOrder || !paymentInstructions?.merchantNumber) {
       setSubmitError('Please initiate an order first.');
       return;
     }
@@ -907,7 +911,7 @@ export default function MembershipModal({ isOpen, onClose }) {
           {/* TAB 2: BKASH PAYMENT CHECKOUT */}
           {activeTab === 'bkash' && (
             <div className="max-w-2xl mx-auto space-y-6">
-              {!activeOrder ? (
+              {!activeOrder || !paymentInstructions?.merchantNumber ? (
                 <div className="text-center py-10 bg-white border border-[#D5D1C7] rounded-sm p-8 space-y-4">
                   <CreditCard className="w-12 h-12 text-purple-700 mx-auto" />
                   <h3 className="font-serif-title text-xl font-bold text-[#1C1B18]">
@@ -995,13 +999,13 @@ export default function MembershipModal({ isOpen, onClose }) {
                         </span>
                         <div className="flex items-center justify-between mt-1">
                           <span className="font-mono font-bold text-sm text-[#1C1B18]">
-                            {paymentInstructions?.merchantNumber || '01777000000'}
+                            {paymentInstructions.merchantNumber}
                           </span>
                           <button
                             type="button"
                             onClick={() =>
                               copyToClipboard(
-                                paymentInstructions?.merchantNumber || '01777000000',
+                                paymentInstructions.merchantNumber,
                                 'merchantNum'
                               )
                             }
@@ -1034,7 +1038,7 @@ export default function MembershipModal({ isOpen, onClose }) {
                       </span>
                       <ol className="list-decimal list-inside space-y-1 text-[11px] text-pink-900 leading-relaxed font-sans">
                         <li>Open your bKash mobile application.</li>
-                        <li>Select <strong>"Make Payment"</strong> (or "Send Money") to <strong>{paymentInstructions?.merchantNumber || '01777000000'}</strong>.</li>
+                        <li>Select <strong>"Make Payment"</strong> to <strong>{paymentInstructions.merchantNumber}</strong>.</li>
                         <li>Enter exact amount: <strong>৳{orderPriceBdt}</strong>.</li>
                         <li>In the <strong>Reference</strong> field, enter: <strong className="font-mono text-neutral-900">{activeOrder.orderRef}</strong>.</li>
                         <li>Confirm the transaction with your PIN inside the official bKash app.</li>

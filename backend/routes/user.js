@@ -8,9 +8,9 @@ const { checkAlertsForUser } = require('../services/topicAlertService');
 const { enforceQuota } = require('../middleware/entitlements');
 const { getEffectiveEntitlements } = require('../services/entitlementService');
 
-router.use(authenticateToken);
+router.use(authenticateToken, requireApproved);
 
-router.get('/research-plan', requireApproved, async (req, res) => {
+router.get('/research-plan', async (req, res) => {
   try {
     const user = await User.findById(req.user._id).select('researchPlan');
     if (!user) return res.status(404).json({ message: 'Account not found.' });
@@ -21,7 +21,7 @@ router.get('/research-plan', requireApproved, async (req, res) => {
   }
 });
 
-router.put('/research-plan', requireApproved, async (req, res) => {
+router.put('/research-plan', async (req, res) => {
   try {
     const plan = require('../services/researchPlan').validatePlan(req.body);
     const updated = await User.findOneAndUpdate({ _id: req.user._id,

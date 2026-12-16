@@ -6,7 +6,7 @@ import DiscoveryFiltersPanel from '../src/components/DiscoveryFiltersPanel';
 import StudentManagementModal from '../src/components/StudentManagementModal';
 import SavedPapersModal from '../src/components/SavedPapersModal';
 vi.mock('axios', () => ({ default: { get: vi.fn() } }));
-vi.mock('../src/context/AuthContext', () => ({ useAuth: () => ({ user: { id: 'filter-test' } }) }));
+vi.mock('../src/context/AuthContext', () => ({ useAuth: () => ({ user: { id: 'filter-test' }, isAdmin: true, hasPermission: () => true }) }));
 vi.mock('../src/context/SocketContext', () => ({ useSocket: () => ({ socket: null, showNotice: vi.fn() }) }));
 beforeEach(() => vi.clearAllMocks());
 

@@ -44,9 +44,12 @@ export default function ManualGrantModal({ isOpen, onClose, student, onSuccess }
     return d;
   };
 
-  const applyPreset = (presetKey, baseDate = new Date()) => {
+  const applyPreset = (presetKey, baseDate) => {
     setDurationPreset(presetKey);
-    const start = new Date(baseDate);
+    const defaultStart = overlapMode === 'extend_from_current_expiry' && (currentMembership?.expiresAt || student?.membership?.expiresAt)
+      ? new Date(currentMembership?.expiresAt || student.membership.expiresAt)
+      : new Date();
+    const start = new Date(baseDate ?? defaultStart);
     let expiry = new Date(start);
 
     if (presetKey === '1d') {
@@ -537,9 +540,9 @@ export default function ManualGrantModal({ isOpen, onClose, student, onSuccess }
                     <strong className="text-[#1C1B18]">{expiresAtLocal} (+06:00)</strong>
                   </div>
                   <div className="text-[11px] text-[#737067] pt-1 border-t border-amber-200">
-                    UTC Start: {dhakaLocalToIso(startsAtLocal)}
+                    UTC Start: {(() => { const iso = dhakaLocalToIso(startsAtLocal); return iso ? new Date(iso).toISOString() : ''; })()}
                     <br />
-                    UTC Expiry: {dhakaLocalToIso(expiresAtLocal)}
+                    UTC Expiry: {(() => { const iso = dhakaLocalToIso(expiresAtLocal); return iso ? new Date(iso).toISOString() : ''; })()}
                   </div>
                   <div className="pt-1">
                     <span className="text-[#8C887E]">Audited Reason:</span>

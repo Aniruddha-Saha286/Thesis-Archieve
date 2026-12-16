@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import useEscapeToClose from '../hooks/useEscapeToClose';
 import { useSocket } from '../context/SocketContext';
 import axios from 'axios';
@@ -17,10 +17,14 @@ export default function TopicAlertsModal({ isOpen, onClose, initialTopic = '' })
   const [creating, setCreating] = useState(false);
   const [checkStatus, setCheckStatus] = useState(null);
   const [notice, setNotice] = useState(null);
+  const noticeTimerRef = useRef(null);
+
+  useEffect(() => () => clearTimeout(noticeTimerRef.current), []);
 
   const showNotice = (message, type = 'info') => {
+    clearTimeout(noticeTimerRef.current);
     setNotice({ message, type });
-    setTimeout(() => setNotice(null), 3500);
+    noticeTimerRef.current = setTimeout(() => setNotice(null), 3500);
   };
 
   const fetchAlertsAndNotifications = async () => {
